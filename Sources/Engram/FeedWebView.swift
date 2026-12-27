@@ -24,6 +24,12 @@ struct FeedWebView: NSViewRepresentable {
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         holder.webView = webView
+        Task { @MainActor in
+            await ContentBlocker.shared.apply(to: config.userContentController)
+            if ContentBlocker.shared.isEnabled, webView.url != nil {
+                webView.reload()
+            }
+        }
         return webView
     }
 

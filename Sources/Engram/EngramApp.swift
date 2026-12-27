@@ -4,6 +4,12 @@ import SwiftUI
 final class EngramAppDelegate: NSObject, NSApplicationDelegate {
     weak var store: EngramStore?
 
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            ContentBlocker.shared.prepare()
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             store?.saveNow()

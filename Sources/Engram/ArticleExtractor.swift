@@ -116,6 +116,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
 
     private func loadAndExtract(url: URL) async throws -> ExtractedArticleResult {
         let webView = makeHiddenWebView()
+        await ContentBlocker.shared.apply(to: webView.configuration.userContentController)
         hiddenWebView = webView
         defer {
             cancelPendingLoad()
