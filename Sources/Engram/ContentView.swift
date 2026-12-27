@@ -44,6 +44,11 @@ struct ContentView: View {
                     Button(String(localized: "Import Advent Calendar…")) {
                         showingCalendarImportSheet = true
                     }
+                    Divider()
+                    Button(String(localized: "Re-fetch Partial/Failed (\(store.partialOrFailedCount))")) {
+                        store.refetchPartialOrFailed()
+                    }
+                    .disabled(store.partialOrFailedCount == 0 || store.importProgress != nil)
                 } label: {
                     Label(String(localized: "Import"), systemImage: "square.and.arrow.down")
                 }

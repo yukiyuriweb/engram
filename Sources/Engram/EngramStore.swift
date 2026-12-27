@@ -295,6 +295,70 @@ final class EngramStore: ObservableObject {
         replaceTome(updated)
     }
 
+    var partialOrFailedCount: Int {
+        articles.filter { $0.metadata.conversion != .ok }.count
+    }
+
+    func refetchPartialOrFailed() {
+        let targets = articles.filter { $0.metadata.conversion != .ok }
+        guard !targets.isEmpty else {
+            statusMessage = String(localized: "No partial or failed articles to re-fetch.")
+            return
+        }
+        importTask?.cancel()
+        importTargetTome = nil
+        importQueue = []
+        importProgress = BatchImportProgress(
+            targetTitle: String(localized: "Re-fetch partial/failed"),
+            total: targets.count,
+            isRunning: true,
+            isPaused: false
+        )
+        importTask = Task { [weak self] in
+            guard let self else { return }
+            for (index, existing) in targets.enumerated() {
+                if Task.isCancelled { return }
+                self.importProgress?.currentURL = existing.metadata.url
+                do {
+                    let result = try await self.extractor.fetchAndConvert(
+                        url: existing.metadata.url,
+                        existingID: existing.id,
+                        savedAt: existing.metadata.saved
+                    )
+                    let updated = try await Task.detached(priority: .utility) {
+                        try ArticleBundleStore.replaceIfNotWorse(
+                            existing: existing,
+                            newMetadata: result.metadata,
+                            newBody: result.body,
+                            newAssets: result.assets
+                        )
+                    }.value
+                    if let updated {
+                        self.upsert(updated)
+                        if updated.metadata.conversion == .ok {
+                            self.importProgress?.added += 1
+                        } else {
+                            self.importProgress?.duplicates += 1
+                        }
+                    } else {
+                        self.importProgress?.duplicates += 1
+                    }
+                } catch {
+                    self.importProgress?.failed += 1
+                }
+                self.importProgress?.completed = index + 1
+                if index + 1 < targets.count {
+                    try? await Task.sleep(for: .milliseconds(1200))
+                }
+            }
+            if let p = self.importProgress {
+                self.statusMessage = String(localized: "Re-fetch finished: \(p.added) now ok, \(p.duplicates) still partial/kept, \(p.failed) failed.")
+            }
+            self.importProgress = nil
+            self.importTask = nil
+        }
+    }
+
     func saveNow() {
         readingState.saveNow()
     }

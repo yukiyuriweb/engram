@@ -90,3 +90,7 @@
 "Checking calendar for new articles…" = "カレンダーの新着記事を確認中…";
 "No new articles found in “%@”." = "「%@」に新着記事はありませんでした。";
 "Added" = "追加済み";
+"Re-fetch Partial/Failed (%lld)" = "一部欠け・失敗を一括取り直し（%lld件）";
+"Re-fetch partial/failed" = "一部欠け・失敗の取り直し";
+"No partial or failed articles to re-fetch." = "取り直す対象の記事はありません。";
+"Re-fetch finished: %lld now ok, %lld still partial/kept, %lld failed." = "取り直し完了: ok %1$lld 件・一部欠け/保持 %2$lld 件・失敗 %3$lld 件";
