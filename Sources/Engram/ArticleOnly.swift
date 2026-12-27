@@ -31,11 +31,15 @@ enum ArticleOnly {
           const MARK = "data-fount-outside";
           const SCROLL = "data-fount-scroll";
           const CENTER = "data-fount-center";
+          const WIDEN = "data-fount-widen";
+          const WIDEN_PARENT = "data-fount-widen-parent";
           const sheet = new CSSStyleSheet();
           sheet.replaceSync(`[${MARK}="gone"] { display: none !important; }
             [${MARK}="blank"], [${MARK}="blank"] * { visibility: hidden !important; }
             [${SCROLL}] { overflow-y: visible !important; }
-            [${CENTER}] { transform: translateX(var(--fount-dx, 0px)) !important; }`);
+            [${CENTER}] { transform: translateX(var(--fount-dx, 0px)) !important; }
+            [${WIDEN_PARENT}] { width: auto !important; max-width: none !important; float: none !important; }
+            [${WIDEN}] { width: min(760px, calc(100vw - 64px)) !important; max-width: 760px !important; margin-left: auto !important; margin-right: auto !important; float: none !important; box-sizing: border-box !important; }`);
 
           const MIN_TEXT = 200;
           const BOILERPLATE = "nav, aside, footer, [role=navigation], [role=complementary], [role=contentinfo]";
@@ -144,6 +148,8 @@ enum ArticleOnly {
           const clear = () => {
             for (const el of document.querySelectorAll(`[${MARK}]`)) el.removeAttribute(MARK);
             for (const el of document.querySelectorAll(`[${SCROLL}]`)) el.removeAttribute(SCROLL);
+            for (const el of document.querySelectorAll(`[${WIDEN}]`)) el.removeAttribute(WIDEN);
+            for (const el of document.querySelectorAll(`[${WIDEN_PARENT}]`)) el.removeAttribute(WIDEN_PARENT);
             for (const el of document.querySelectorAll(`[${CENTER}]`)) {
               el.removeAttribute(CENTER);
               el.style.removeProperty("--fount-dx");
@@ -180,9 +186,20 @@ enum ArticleOnly {
               }
             }
             if (sameWidth() && codeLook(article) === look) {
+              // If the site's 2-column CSS squeezed the article into a narrow column (e.g. Hatena 70% * 75%),
+              // gently widen it up to 760px when the pane has room, without touching already-wide articles.
+              let rect = article.getBoundingClientRect();
+              if (window.innerWidth >= 680 && rect.width < Math.min(720, window.innerWidth * 0.82)) {
+                for (let el = article.parentElement; el && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+                  el.setAttribute(WIDEN_PARENT, "");
+                }
+                for (const el of kept) {
+                  el.setAttribute(WIDEN, "");
+                }
+                rect = article.getBoundingClientRect();
+              }
               // Visually center off-center articles (e.g. 2-column sites whose right sidebar kept its space)
-              // without altering width, flex/grid layout, or code block styles.
-              const rect = article.getBoundingClientRect();
+              // without altering flex/grid layout or code block styles.
               const dx = Math.round((window.innerWidth - rect.width) / 2 - rect.left);
               if (rect.width < window.innerWidth - 48 && Math.abs(dx) >= 24) {
                 for (const el of kept) {
