@@ -189,7 +189,14 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     }
 
     nonisolated static let extractScript = """
-        const root = document.querySelector("article, main, [role='main']") || document.body;
+        const root =
+          document.querySelector(".znc") ||
+          document.querySelector(".it-MdContent") ||
+          document.querySelector(".note-common-styles__textnote-body") ||
+          document.querySelector("article, main, [role='main']") ||
+          document.body;
+
+        const isChrome = (el) => Boolean(el.closest("header, footer, nav, aside, [role='complementary']"));
 
         // Ensure collapsed <details> remain expanded in the extracted output.
         const reopenedDetails = [];
@@ -211,21 +218,31 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           restoredCallouts.push(marker);
         }
 
-        // Collect pre-conversion structure counts from the article root.
-        const headings = root.querySelectorAll("h1, h2, h3, h4, h5, h6").length;
-        const preElements = Array.from(root.querySelectorAll("pre"));
+        // Collect pre-conversion structure counts from the article body root, excluding site chrome
+        // and tiny avatar/UI icons. Exclude h1 elements because Defuddle promotes the article title to frontmatter.
+        const headings = Array.from(root.querySelectorAll("h2, h3, h4, h5, h6"))
+          .filter((el) => !isChrome(el) && (el.textContent || "").trim().length > 0).length;
+        const preElements = Array.from(root.querySelectorAll("pre")).filter((el) => !isChrome(el));
         const codeContents = preElements.map((pre) => {
           const code = pre.querySelector("code") || pre;
           return (code.textContent || "").replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
         });
         const images = Array.from(root.querySelectorAll("img")).filter((img) => {
+          if (isChrome(img)) return false;
           const src = img.getAttribute("data-src") || img.getAttribute("src") || "";
-          return src && !src.startsWith("data:");
+          if (!src || src.startsWith("data:")) return false;
+          const w = img.naturalWidth || Number(img.getAttribute("width")) || 0;
+          const h = img.naturalHeight || Number(img.getAttribute("height")) || 0;
+          if ((w > 0 && w <= 48) || (h > 0 && h <= 48)) return false;
+          return true;
         }).length;
-        const tables = root.querySelectorAll("table").length;
-        const math = root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']").length;
-        const tweetEmbeds = Array.from(root.querySelectorAll("blockquote.twitter-tweet, iframe[src*='platform.twitter.com']")).length;
-        const ytEmbeds = Array.from(root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']")).length;
+        const tables = Array.from(root.querySelectorAll("table")).filter((el) => !isChrome(el)).length;
+        const math = Array.from(root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']"))
+          .filter((el) => !isChrome(el)).length;
+        const tweetEmbeds = Array.from(root.querySelectorAll("blockquote.twitter-tweet, iframe[src*='platform.twitter.com']"))
+          .filter((el) => !isChrome(el)).length;
+        const ytEmbeds = Array.from(root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']"))
+          .filter((el) => !isChrome(el)).length;
         const embeds = tweetEmbeds + ytEmbeds;
 
         // Collect structured tweet & YouTube fallbacks so standalone URLs survive conversion.
