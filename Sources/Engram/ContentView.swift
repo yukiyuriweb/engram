@@ -41,6 +41,7 @@ struct ContentView: View {
                     Label(String(localized: "Save URL"), systemImage: "plus")
                 }
                 .keyboardShortcut("n", modifiers: .command)
+                .help(String(localized: "Save Article from URL (⌘N)"))
                 .disabled(store.isWorking)
             }
             ToolbarItem(placement: .automatic) {
@@ -68,6 +69,7 @@ struct ContentView: View {
                 } label: {
                     Label(String(localized: "Import"), systemImage: "square.and.arrow.down")
                 }
+                .help(String(localized: "Import feeds, URLs, or Advent Calendars"))
             }
             ToolbarItem(placement: .automatic) {
                 if let tome = store.selectedTome, tome.sourceCalendarURL != nil {
@@ -76,6 +78,7 @@ struct ContentView: View {
                     } label: {
                         Label(String(localized: "Update Calendar"), systemImage: "calendar.badge.clock")
                     }
+                    .help(String(localized: "Check the Advent Calendar for new articles"))
                     .disabled(store.isWorking || store.importProgress != nil)
                 }
             }
@@ -89,6 +92,7 @@ struct ContentView: View {
                 } label: {
                     Label(String(localized: "Reload"), systemImage: "arrow.clockwise")
                 }
+                .help(store.sidebarSelection?.isFeedScope == true ? String(localized: "Refresh Feeds") : String(localized: "Reload Saved Articles"))
                 .disabled(store.isRefreshingFeeds)
             }
         }
@@ -394,6 +398,7 @@ struct ContentView: View {
                 Toggle(isOn: $store.feedUnreadOnly) {
                     Label(String(localized: "Unread Only"), systemImage: store.feedUnreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }
+                .help(String(localized: "Show Unread Articles Only"))
             }
         }
         .overlay {
@@ -534,6 +539,7 @@ struct ContentView: View {
                                 Label(String(localized: "Previous"), systemImage: "chevron.up")
                             }
                             .keyboardShortcut("k", modifiers: [])
+                            .help(String(localized: "Previous Article (K)"))
 
                             Button {
                                 store.selectAdjacentFeedArticle(delta: 1)
@@ -541,6 +547,7 @@ struct ContentView: View {
                                 Label(String(localized: "Next"), systemImage: "chevron.down")
                             }
                             .keyboardShortcut("j", modifiers: [])
+                            .help(String(localized: "Next Article (J)"))
 
                             Button {
                                 store.saveFeedArticle(feedArticle, to: store.readLaterTome, liveWebView: feedWebHolder.webView)
@@ -548,6 +555,7 @@ struct ContentView: View {
                                 Label(String(localized: "Save to Read Later"), systemImage: "bookmark")
                             }
                             .keyboardShortcut("l", modifiers: [])
+                            .help(String(localized: "Save to Read Later (L)"))
 
                             Button {
                                 pickingTomeForFeedArticle = feedArticle
@@ -555,6 +563,7 @@ struct ContentView: View {
                                 Label(String(localized: "Add to Tome"), systemImage: "book.closed")
                             }
                             .keyboardShortcut("t", modifiers: [])
+                            .help(String(localized: "Add to Tome (T)"))
 
                             Button {
                                 store.setFeedArticleRead(feedArticle.key, !feedArticle.read)
@@ -565,6 +574,7 @@ struct ContentView: View {
                                 )
                             }
                             .keyboardShortcut("m", modifiers: [])
+                            .help(feedArticle.read ? String(localized: "Mark as Unread (M)") : String(localized: "Mark as Read (M)"))
 
                             Button {
                                 if let url = URL(string: feedArticle.link) {
@@ -574,6 +584,7 @@ struct ContentView: View {
                                 Label(String(localized: "Open in Browser"), systemImage: "safari")
                             }
                             .keyboardShortcut("o", modifiers: [])
+                            .help(String(localized: "Open in Browser (O)"))
                         }
                     }
             } else {
@@ -721,6 +732,7 @@ private struct ArticleReaderView: View {
                     Label(String(localized: "Previous"), systemImage: "chevron.up")
                 }
                 .keyboardShortcut(.leftArrow, modifiers: [])
+                .help(String(localized: "Previous Article (←)"))
 
                 Button {
                     store.selectAdjacentArticle(delta: 1)
@@ -728,11 +740,13 @@ private struct ArticleReaderView: View {
                     Label(String(localized: "Next"), systemImage: "chevron.down")
                 }
                 .keyboardShortcut(.rightArrow, modifiers: [])
+                .help(String(localized: "Next Article (→)"))
 
                 Button(action: onAddToTome) {
                     Label(String(localized: "Add to Tome"), systemImage: "book.closed")
                 }
                 .keyboardShortcut("t", modifiers: [])
+                .help(String(localized: "Add to Tome (T)"))
 
                 Button {
                     if let readLater = store.readLaterTome {
@@ -743,6 +757,7 @@ private struct ArticleReaderView: View {
                     Label(String(localized: "Save to Read Later"), systemImage: "bookmark")
                 }
                 .keyboardShortcut("l", modifiers: [])
+                .help(String(localized: "Save to Read Later (L)"))
 
                 let isFinished = store.progress(for: article.id).status == .finished
                 Button {
@@ -753,6 +768,7 @@ private struct ArticleReaderView: View {
                         systemImage: isFinished ? "checkmark.circle.fill" : "checkmark.circle"
                     )
                 }
+                .help(isFinished ? String(localized: "Mark as Unread") : String(localized: "Mark as Finished"))
 
                 Button {
                     store.adjustFontSize(by: -1)
@@ -760,6 +776,7 @@ private struct ArticleReaderView: View {
                     Label(String(localized: "Smaller Text"), systemImage: "textformat.size.smaller")
                 }
                 .keyboardShortcut("-", modifiers: .command)
+                .help(String(localized: "Smaller Text (⌘-)"))
 
                 Button {
                     store.adjustFontSize(by: 1)
@@ -767,6 +784,7 @@ private struct ArticleReaderView: View {
                     Label(String(localized: "Bigger Text"), systemImage: "textformat.size.larger")
                 }
                 .keyboardShortcut("+", modifiers: .command)
+                .help(String(localized: "Bigger Text (⌘+)"))
 
                 Button {
                     store.showRawMarkdown.toggle()
@@ -776,12 +794,14 @@ private struct ArticleReaderView: View {
                         systemImage: store.showRawMarkdown ? "doc.richtext" : "chevron.left.forwardslash.chevron.right"
                     )
                 }
+                .help(store.showRawMarkdown ? String(localized: "Switch to Reader View") : String(localized: "Show Markdown Source"))
 
                 Button {
                     store.refetch(article)
                 } label: {
                     Label(String(localized: "Re-fetch"), systemImage: "arrow.triangle.2.circlepath")
                 }
+                .help(String(localized: "Re-fetch Article from Original URL"))
                 .disabled(store.isWorking)
 
                 Button {
@@ -791,6 +811,7 @@ private struct ArticleReaderView: View {
                 } label: {
                     Label(String(localized: "Open Original Page"), systemImage: "safari")
                 }
+                .help(String(localized: "Open Original Page in Browser"))
             }
         }
     }

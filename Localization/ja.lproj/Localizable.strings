@@ -129,3 +129,25 @@
 "Unsubscribed (saved articles were kept)." = "購読を解除しました（保存済み記事は残っています）。";
 "Updating feeds…" = "フィードを更新中…";
 "Feeds updated." = "フィードを更新しました。";
+
+/* Tooltips */
+"Save Article from URL (⌘N)" = "URL から記事を保存（⌘N）";
+"Import feeds, URLs, or Advent Calendars" = "フィード・複数 URL・アドベントカレンダーを取り込む";
+"Check the Advent Calendar for new articles" = "アドベントカレンダーの新着記事を確認して追加";
+"Reload Saved Articles" = "保存済み記事を再読み込み";
+"Show Unread Articles Only" = "未読の記事だけ表示";
+"Previous Article (K)" = "前の記事（K）";
+"Next Article (J)" = "次の記事（J）";
+"Previous Article (←)" = "前の記事（←）";
+"Next Article (→)" = "次の記事（→）";
+"Save to Read Later (L)" = "あとでに保存（L）";
+"Add to Tome (T)" = "Tome に追加（T）";
+"Mark as Unread (M)" = "未読にする（M）";
+"Mark as Read (M)" = "既読にする（M）";
+"Open in Browser (O)" = "ブラウザで開く（O）";
+"Smaller Text (⌘-)" = "文字を小さく（⌘-）";
+"Bigger Text (⌘+)" = "文字を大きく（⌘+）";
+"Switch to Reader View" = "リーダー表示に切り替え";
+"Show Markdown Source" = "Markdown ソースを表示";
+"Re-fetch Article from Original URL" = "元の URL から記事を取り直す";
+"Open Original Page in Browser" = "元のページをブラウザで開く";
