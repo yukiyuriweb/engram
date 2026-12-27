@@ -190,6 +190,11 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertFalse(html.contains("\\= b"))
         XCTAssertFalse(html.contains("<span class=\"code-lang\">math</span>"))
         XCTAssertTrue(html.contains("\\Psi(u)"))
+        // Defuddle-collapsed `\=` recovers to `\\ &=` in aligned blocks and `=` otherwise.
+        let collapsedAligned = MarkdownHTMLRenderer.normalizeTex("\\begin{aligned} a &= b \\= c \\end{aligned}")
+        XCTAssertTrue(collapsedAligned.contains("\\\\ &= c"))
+        let collapsedPlain = MarkdownHTMLRenderer.normalizeTex("P_A \\= sqrt(2)")
+        XCTAssertEqual(collapsedPlain, "P_A = sqrt(2)")
     }
 
     @MainActor

@@ -567,6 +567,12 @@ enum MarkdownHTMLRenderer {
         // Convert double-escaped TeX commands (`\\omega` -> `\omega`) while keeping matrix/aligned
         // line breaks (`\\` followed by whitespace, newline, or `&`).
         s = replaceRegex(in: s, pattern: #"\\\\([A-Za-z])"#) { "\\\($0[1])" }
+        // Defuddle/Turndown collapses `\\ &=` or `\\ =` into `\=` inside multi-line math.
+        if s.contains("\\begin{aligned}") || s.contains("\\begin{align") {
+            s = s.replacingOccurrences(of: "\\=", with: "\\\\ &=")
+        } else {
+            s = s.replacingOccurrences(of: "\\=", with: "=")
+        }
         return s
     }
 
