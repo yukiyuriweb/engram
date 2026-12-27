@@ -242,6 +242,25 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    func testStandaloneLinkRendersAsLinkCard() {
+        let meta = ArticleMetadata(
+            id: "card1234",
+            title: "Card Test",
+            url: "https://example.com/post",
+            author: [],
+            site: "Zenn",
+            published: nil,
+            saved: Date(),
+            conversion: .ok,
+            missing: []
+        )
+        let md = "[Example Article](https://zenn.dev/kobao/articles/64a72dc0167ca3)"
+        let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
+        XCTAssertTrue(html.contains("class=\"link-card\""))
+        XCTAssertTrue(html.contains("Example Article"))
+        XCTAssertTrue(html.contains("zenn.dev"))
+    }
+
     @MainActor
     func testReadingStatePersistence() {
         let stateFile = tempRoot.appendingPathComponent("state.json")

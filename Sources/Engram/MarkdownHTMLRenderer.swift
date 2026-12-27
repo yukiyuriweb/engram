@@ -213,6 +213,36 @@ enum MarkdownHTMLRenderer {
           margin-top: 8px;
           font-size: 0.85em;
         }
+        a.link-card {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          margin: 1.25em 0;
+          padding: 14px 16px;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 10px;
+          color: var(--text);
+          text-decoration: none;
+          transition: border-color 0.15s ease;
+        }
+        a.link-card:hover {
+          border-color: var(--accent);
+          text-decoration: none;
+        }
+        .link-card-title {
+          font-size: 0.96em;
+          font-weight: 600;
+          line-height: 1.45;
+          color: var(--text);
+        }
+        .link-card-host {
+          font-size: 0.8em;
+          color: var(--muted);
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
         .engram-math-display {
           display: block;
           overflow-x: auto;
@@ -404,6 +434,13 @@ enum MarkdownHTMLRenderer {
                 continue
             }
 
+            // Standalone Markdown link line (`[Title](https://...)`) rendered as a quiet link card.
+            if let card = renderStandaloneLinkCard(trimmed) {
+                html.append(card)
+                i += 1
+                continue
+            }
+
             // Standalone YouTube / Tweet URL
             if let embed = renderStandaloneEmbed(trimmed, fallbackLines: [], articleID: articleID) {
                 html.append(embed)
@@ -479,6 +516,7 @@ enum MarkdownHTMLRenderer {
                 if nextTrimmed.isEmpty || nextTrimmed.hasPrefix("#") || nextTrimmed.hasPrefix(">")
                     || parseOpeningFence(lines[i]) != nil || isUnorderedListItem(nextTrimmed)
                     || parseOrderedListItem(nextTrimmed) != nil
+                    || renderStandaloneLinkCard(nextTrimmed) != nil
                     || renderStandaloneEmbed(nextTrimmed, fallbackLines: [], articleID: articleID) != nil {
                     break
                 }
@@ -513,6 +551,37 @@ enum MarkdownHTMLRenderer {
 
         let body = quoteLines.map { renderInline($0, articleID: articleID) }.joined(separator: "<br>")
         return "<blockquote>\(body)</blockquote>"
+    }
+
+    private static let standaloneLinkRegex = try! NSRegularExpression(
+        pattern: #"^\[([^\]]+)\]\((https?://[^)\s]+)\)$"#
+    )
+
+    private static func renderStandaloneLinkCard(_ trimmed: String) -> String? {
+        let range = NSRange(trimmed.startIndex..., in: trimmed)
+        guard let match = standaloneLinkRegex.firstMatch(in: trimmed, range: range),
+              match.range.length == range.length,
+              let labelRange = Range(match.range(at: 1), in: trimmed),
+              let urlRange = Range(match.range(at: 2), in: trimmed)
+        else { return nil }
+
+        let rawLabel = String(trimmed[labelRange])
+            .replacingOccurrences(of: "\\_", with: "_")
+            .replacingOccurrences(of: "\\*", with: "*")
+            .replacingOccurrences(of: "\\[", with: "[")
+            .replacingOccurrences(of: "\\]", with: "]")
+        let rawURL = String(trimmed[urlRange])
+        guard let safeURL = sanitizeURL(rawURL),
+              let host = URL(string: safeURL)?.host
+        else { return nil }
+
+        let displayHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return """
+        <a class="link-card" href="\(escapeHTML(safeURL))">
+          <span class="link-card-title">\(escapeHTML(rawLabel))</span>
+          <span class="link-card-host">\(escapeHTML(displayHost))</span>
+        </a>
+        """
     }
 
     private static func renderStandaloneEmbed(_ trimmed: String, fallbackLines: [String], articleID: String) -> String? {
