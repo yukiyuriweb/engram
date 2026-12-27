@@ -181,6 +181,28 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(MarkdownStructureInspector.inspect(md).math, 1)
     }
 
+    func testQuotedTableAndCollapsedBlankLinesInCode() {
+        let md = """
+        > | A | B |
+        > | --- | --- |
+        > | 1 | 2 |
+
+        ```python
+        def a():
+            return 1
+
+        def b():
+            return 2
+        ```
+        """
+        let counts = MarkdownStructureInspector.inspect(md)
+        XCTAssertEqual(counts.tables, 1)
+
+        var source = counts
+        source.codeContents = ["def a():\n    return 1\n\n\ndef b():\n    return 2"]
+        XCTAssertTrue(StructureCounts.compare(source: source, markdown: counts).isEmpty)
+    }
+
     func testRefetchDoesNotOverwriteWithWorseResult() throws {
         let now = Date()
         let okMeta = ArticleMetadata(

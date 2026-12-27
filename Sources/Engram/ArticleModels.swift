@@ -69,9 +69,12 @@ struct StructureCounts: Codable, Sendable, Equatable {
     }
 
     private static func normalizeCode(_ raw: String) -> String {
-        raw.replacingOccurrences(of: "\r\n", with: "\n")
+        let unified = raw.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
+        // Turndown collapses runs of blank lines inside <pre> blocks; preserve every non-blank line
+        // and its indentation verbatim while treating 2+ consecutive blank lines as equivalent.
+        return unified.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
     }
 }
 
@@ -140,16 +143,18 @@ enum MarkdownStructureInspector {
                 inTable = false
             }
 
-            // Tables (Markdown separator row or HTML <table>)
-            if trimmed.lowercased().contains("<table") {
+            // Tables (Markdown separator row, including inside blockquotes `> | ... |`, or HTML <table>)
+            let tableLine = stripBlockquotePrefix(trimmed)
+            let prevTableLine = i > 0 ? stripBlockquotePrefix(lines[i - 1].trimmingCharacters(in: .whitespaces)) : ""
+            if tableLine.lowercased().contains("<table") {
                 counts.tables += 1
                 inTable = false
-            } else if isTableSeparator(trimmed), i > 0, lines[i - 1].contains("|") {
+            } else if isTableSeparator(tableLine), i > 0, prevTableLine.contains("|") {
                 if !inTable {
                     counts.tables += 1
                     inTable = true
                 }
-            } else if !trimmed.contains("|") {
+            } else if !tableLine.contains("|") {
                 inTable = false
             }
 
@@ -207,6 +212,15 @@ enum MarkdownStructureInspector {
         guard (1...6).contains(hashes.count) else { return false }
         let after = trimmed.dropFirst(hashes.count)
         return after.first == " " || after.first == "\t"
+    }
+
+    private static func stripBlockquotePrefix(_ s: String) -> String {
+        var result = s
+        while result.hasPrefix(">") {
+            result.removeFirst()
+            result = result.trimmingCharacters(in: .whitespaces)
+        }
+        return result
     }
 
     private static func isTableSeparator(_ trimmed: String) -> Bool {
