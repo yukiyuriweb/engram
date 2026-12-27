@@ -150,6 +150,9 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertTrue(html.contains("callout-note"))
         XCTAssertTrue(html.contains("tweet-fallback"))
         XCTAssertTrue(html.contains("https://x.com/user/status/1234567890"))
+        // Safe <br> inside table cells renders as a real line break while scripts stay escaped.
+        let brHTML = MarkdownHTMLRenderer.renderInline("a<br>b<BR />c")
+        XCTAssertEqual(brHTML, "a<br>b<br>c")
     }
 
     func testMarkdownHTMLRendererNormalizesAndWrapsMathForKatex() {

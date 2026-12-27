@@ -542,6 +542,9 @@ enum MarkdownHTMLRenderer {
         result = replaceRegex(in: result, pattern: #"~~(.+?)~~"#) { "<del>\($0[1])</del>" }
         result = replaceRegex(in: result, pattern: #"(?<!\*)\*([^*]+)\*(?!\*)"#) { "<em>\($0[1])</em>" }
 
+        // Restore harmless `<br>` line breaks (commonly used inside Markdown table cells).
+        result = replaceRegex(in: result, pattern: #"(?i)&lt;br\s*/?&gt;"#) { _ in "<br>" }
+
         for (index, mathHTML) in mathPlaceholders.enumerated() {
             result = result.replacingOccurrences(of: "\u{0000}MATH\(index)\u{0000}", with: mathHTML)
         }
