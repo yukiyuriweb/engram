@@ -25,7 +25,7 @@ enum TomeStore {
     static let readLaterDefaultTitle = "Read Later"
 
     private static let linkLineRegex = try! NSRegularExpression(
-        pattern: #"^(\s*[-*+]\s+)\[([^\]]*)\]\(([^)]+)\)\s*$"#
+        pattern: #"^(\s*[-*+]\s+)\[((?:\\.|[^\]\\])*)\]\(([^)]+)\)\s*$"#
     )
     private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()

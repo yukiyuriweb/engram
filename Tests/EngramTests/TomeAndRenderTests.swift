@@ -89,6 +89,35 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertFalse(finalText.contains("1111aaaa"))
     }
 
+    func testTomeHandlesEscapedBracketsInArticleTitle() throws {
+        let now = Date(timeIntervalSince1970: 1_798_358_400)
+        let article = try ArticleBundleStore.save(
+            metadata: ArticleMetadata(
+                id: "9b68c36c",
+                title: "Dev Log [10/15] Notes",
+                url: "https://example.com/devlog",
+                author: [],
+                site: "note",
+                published: nil,
+                saved: now,
+                conversion: .ok,
+                missing: []
+            ),
+            body: "# Log",
+            root: tempRoot
+        )
+        var tome = try TomeStore.create(title: "Logs", root: tempRoot, now: now)
+        tome = try TomeStore.append(article: article, to: tome)
+        tome = try TomeStore.append(article: article, to: tome)
+
+        XCTAssertEqual(tome.entries.count, 1)
+        XCTAssertEqual(tome.entries[0].articleID, "9b68c36c")
+        XCTAssertEqual(tome.entries[0].title, "Dev Log [10/15] Notes")
+
+        tome = try TomeStore.remove(articleID: "9b68c36c", from: tome)
+        XCTAssertTrue(tome.entries.isEmpty)
+    }
+
     func testSameArticleInTwoTomesKeepsSingleBundle() throws {
         let now = Date(timeIntervalSince1970: 1_798_358_400)
         let article = try ArticleBundleStore.save(
