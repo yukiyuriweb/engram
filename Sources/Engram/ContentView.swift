@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var pickingTomeForArticle: SavedArticleBundle?
     @State private var pickingTomeForFeedArticle: FeedArticle?
     @State private var deletingArticle: SavedArticleBundle?
+    @State private var articleOnlyEnabled = ArticleOnly.isEnabled
 
     var body: some View {
         NavigationSplitView {
@@ -575,6 +576,18 @@ struct ContentView: View {
                             }
                             .keyboardShortcut("m", modifiers: [])
                             .help(feedArticle.read ? String(localized: "Mark as Unread (M)") : String(localized: "Mark as Read (M)"))
+
+                            Button {
+                                FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
+                                articleOnlyEnabled = ArticleOnly.isEnabled
+                            } label: {
+                                Label(
+                                    String(localized: "Article Only"),
+                                    systemImage: articleOnlyEnabled ? "doc.plaintext.fill" : "doc.plaintext"
+                                )
+                            }
+                            .keyboardShortcut("r", modifiers: [.command, .shift])
+                            .help(articleOnlyEnabled ? String(localized: "Show Full Page (⇧⌘R)") : String(localized: "Article Only (⇧⌘R)"))
 
                             Button {
                                 if let url = URL(string: feedArticle.link) {

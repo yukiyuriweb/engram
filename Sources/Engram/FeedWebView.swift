@@ -19,6 +19,7 @@ struct FeedWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        Self.installArticleOnlyScript(on: config.userContentController)
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
@@ -31,6 +32,27 @@ struct FeedWebView: NSViewRepresentable {
             }
         }
         return webView
+    }
+
+    static func installArticleOnlyScript(on controller: WKUserContentController) {
+        controller.addUserScript(
+            WKUserScript(
+                source: ArticleOnly.userScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true,
+                in: .defaultClient
+            )
+        )
+    }
+
+    @MainActor
+    static func toggleArticleOnly(on webView: WKWebView?) {
+        ArticleOnly.isEnabled.toggle()
+        guard let webView else { return }
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        installArticleOnlyScript(on: controller)
+        webView.evaluateJavaScript(ArticleOnly.updateScript, in: nil, in: .defaultClient)
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {

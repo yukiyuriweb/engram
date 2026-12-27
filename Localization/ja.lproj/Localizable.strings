@@ -151,3 +151,6 @@
 "Show Markdown Source" = "Markdown ソースを表示";
 "Re-fetch Article from Original URL" = "元の URL から記事を取り直す";
 "Open Original Page in Browser" = "元のページをブラウザで開く";
+"Article Only" = "本文だけを表示";
+"Article Only (⇧⌘R)" = "本文だけを表示（⇧⌘R）";
+"Show Full Page (⇧⌘R)" = "ページ全体を表示（⇧⌘R）";
