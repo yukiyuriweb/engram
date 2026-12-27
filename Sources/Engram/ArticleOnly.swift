@@ -78,8 +78,14 @@ enum ArticleOnly {
               const found = pick(selector);
               if (found.length !== 1) continue;
               const text = textOf(found[0]);
+              const heading = findHeading();
               // These may hold the text alone; a title that can't be found would disappear.
-              if (isProse(text) && text.plain * 3 >= page && findHeading()) return found[0];
+              if (heading && isProse(text) && text.plain * 3 >= page) return found[0];
+              // WordPress-style single article containers (e.g. .entry-content / .post-content) can be
+              // surrounded by heavy sidebars/rankings or contain mostly images/comics.
+              if (selector === BODIES && heading && (isProse(text) || (text.plain >= 40 && found[0].querySelector("img")))) {
+                return found[0];
+              }
             }
             return null;
           };
