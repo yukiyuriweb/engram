@@ -30,10 +30,12 @@ enum ArticleOnly {
         globalThis.fountArticleOnly = (() => {
           const MARK = "data-fount-outside";
           const SCROLL = "data-fount-scroll";
+          const CENTER = "data-fount-center";
           const sheet = new CSSStyleSheet();
           sheet.replaceSync(`[${MARK}="gone"] { display: none !important; }
             [${MARK}="blank"], [${MARK}="blank"] * { visibility: hidden !important; }
-            [${SCROLL}] { overflow-y: visible !important; }`);
+            [${SCROLL}] { overflow-y: visible !important; }
+            [${CENTER}] { transform: translateX(var(--fount-dx, 0px)) !important; }`);
 
           const MIN_TEXT = 200;
           const BOILERPLATE = "nav, aside, footer, [role=navigation], [role=complementary], [role=contentinfo]";
@@ -142,6 +144,10 @@ enum ArticleOnly {
           const clear = () => {
             for (const el of document.querySelectorAll(`[${MARK}]`)) el.removeAttribute(MARK);
             for (const el of document.querySelectorAll(`[${SCROLL}]`)) el.removeAttribute(SCROLL);
+            for (const el of document.querySelectorAll(`[${CENTER}]`)) {
+              el.removeAttribute(CENTER);
+              el.style.removeProperty("--fount-dx");
+            }
           };
 
           /// A dialog often locks the page's scrolling while it is up. With the dialog hidden there would be no way to
@@ -173,7 +179,19 @@ enum ArticleOnly {
                 if (!sameWidth()) el.setAttribute(MARK, "blank");
               }
             }
-            if (sameWidth() && codeLook(article) === look) return true;
+            if (sameWidth() && codeLook(article) === look) {
+              // Visually center off-center articles (e.g. 2-column sites whose right sidebar kept its space)
+              // without altering width, flex/grid layout, or code block styles.
+              const rect = article.getBoundingClientRect();
+              const dx = Math.round((window.innerWidth - rect.width) / 2 - rect.left);
+              if (rect.width < window.innerWidth - 48 && Math.abs(dx) >= 24) {
+                for (const el of kept) {
+                  el.style.setProperty("--fount-dx", `${dx}px`);
+                  el.setAttribute(CENTER, "");
+                }
+              }
+              return true;
+            }
             clear();
             return false;
           };
