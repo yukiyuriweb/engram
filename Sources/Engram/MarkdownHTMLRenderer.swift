@@ -79,8 +79,25 @@ enum MarkdownHTMLRenderer {
           -webkit-font-smoothing: antialiased;
         }
         main {
-          max-width: 680px;
+          max-width: 960px;
           margin: 0 auto;
+        }
+        .article-header,
+        .article-body > p,
+        .article-body > h1,
+        .article-body > h2,
+        .article-body > h3,
+        .article-body > h4,
+        .article-body > h5,
+        .article-body > h6,
+        .article-body > ul,
+        .article-body > ol,
+        .article-body > blockquote,
+        .article-body > hr,
+        .article-body > .tweet-fallback {
+          max-width: 680px;
+          margin-left: auto;
+          margin-right: auto;
         }
         .article-header {
           margin-bottom: 32px;
