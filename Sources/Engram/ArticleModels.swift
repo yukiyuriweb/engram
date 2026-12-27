@@ -72,9 +72,19 @@ struct StructureCounts: Codable, Sendable, Equatable {
         let unified = raw.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
-        // Turndown collapses runs of blank lines inside <pre> blocks; preserve every non-blank line
-        // and its indentation verbatim while treating 2+ consecutive blank lines as equivalent.
-        return unified.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        // Turndown collapses runs of blank lines inside <pre> blocks and may dedent a shared
+        // leading margin. Preserve every non-blank line's content and relative indentation.
+        let collapsed = unified.replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
+        let lines = collapsed.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let commonIndent = lines
+            .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            .map { $0.prefix(while: { $0 == " " || $0 == "\t" }).count }
+            .min() ?? 0
+        guard commonIndent > 0 else { return collapsed }
+        return lines.map { line -> String in
+            let removable = min(commonIndent, line.prefix(while: { $0 == " " || $0 == "\t" }).count)
+            return String(line.dropFirst(removable))
+        }.joined(separator: "\n")
     }
 }
 

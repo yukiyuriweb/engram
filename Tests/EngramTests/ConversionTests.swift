@@ -201,6 +201,10 @@ final class ConversionTests: XCTestCase {
         var source = counts
         source.codeContents = ["def a():\n    return 1\n\n\ndef b():\n    return 2"]
         XCTAssertTrue(StructureCounts.compare(source: source, markdown: counts).isEmpty)
+
+        // Shared leading margin removed by Defuddle/Turndown is treated as equivalent.
+        source.codeContents = ["    def a():\n        return 1\n\n    def b():\n        return 2"]
+        XCTAssertTrue(StructureCounts.compare(source: source, markdown: counts).isEmpty)
     }
 
     func testRefetchDoesNotOverwriteWithWorseResult() throws {
