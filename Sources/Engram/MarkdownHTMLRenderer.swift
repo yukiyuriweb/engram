@@ -589,6 +589,10 @@ enum MarkdownHTMLRenderer {
         // Restore harmless `<br>` line breaks (commonly used inside Markdown table cells).
         result = replaceRegex(in: result, pattern: #"(?i)&lt;br\s*/?&gt;"#) { _ in "<br>" }
 
+        // Unescape Markdown backslash escapes in prose/link labels (code and math are already protected).
+        result = result.replacingOccurrences(of: "\\_", with: "_")
+        result = result.replacingOccurrences(of: "\\*", with: "*")
+
         for (index, mathHTML) in mathPlaceholders.enumerated() {
             result = result.replacingOccurrences(of: "\u{0000}MATH\(index)\u{0000}", with: mathHTML)
         }

@@ -153,6 +153,8 @@ final class TomeAndRenderTests: XCTestCase {
         // Safe <br> inside table cells renders as a real line break while scripts stay escaped.
         let brHTML = MarkdownHTMLRenderer.renderInline("a<br>b<BR />c")
         XCTAssertEqual(brHTML, "a<br>b<br>c")
+        let linkHTML = MarkdownHTMLRenderer.renderInline("[https://x.com/shiokara\\_botter](https://x.com/shiokara_botter)")
+        XCTAssertEqual(linkHTML, "<a href=\"https://x.com/shiokara_botter\">https://x.com/shiokara_botter</a>")
     }
 
     func testMarkdownHTMLRendererNormalizesAndWrapsMathForKatex() {
