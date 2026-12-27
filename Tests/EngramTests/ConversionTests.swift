@@ -158,6 +158,29 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(ArticleExtractor.extractTitle(from: "<title>Only &amp; Title</title>"), "Only & Title")
     }
 
+    func testYouTubeImageSyntaxRewritesToStandaloneEmbedURL() {
+        let md = "Intro\n\n![](https://www.youtube.com/watch?v=S37PBC_Cvj4)\n\nOutro"
+        let rewritten = ArticleExtractor.rewriteYouTubeImageSyntax(in: md)
+        XCTAssertFalse(rewritten.contains("![]("))
+        XCTAssertTrue(rewritten.contains("https://www.youtube.com/watch?v=S37PBC_Cvj4"))
+        XCTAssertEqual(MarkdownStructureInspector.inspect(rewritten).embeds, 1)
+        XCTAssertEqual(MarkdownStructureInspector.inspect(rewritten).images, 0)
+    }
+
+    func testMultilineDisplayMathIsCounted() {
+        let md = """
+        Before
+
+        $$
+        x = 1
+        y = 2
+        $$
+
+        After
+        """
+        XCTAssertEqual(MarkdownStructureInspector.inspect(md).math, 1)
+    }
+
     func testRefetchDoesNotOverwriteWithWorseResult() throws {
         let now = Date()
         let okMeta = ArticleMetadata(

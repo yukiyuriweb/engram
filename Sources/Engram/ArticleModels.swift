@@ -91,6 +91,7 @@ enum MarkdownStructureInspector {
         var activeFence: (char: Character, count: Int)?
         var currentCodeLines: [String] = []
         var inTable = false
+        var inDisplayMath = false
 
         while i < lines.count {
             let line = lines[i]
@@ -103,6 +104,21 @@ enum MarkdownStructureInspector {
                 } else {
                     currentCodeLines.append(line)
                 }
+                i += 1
+                continue
+            }
+
+            let trimmedForMath = line.trimmingCharacters(in: .whitespaces)
+            if inDisplayMath {
+                if trimmedForMath.contains("$$") {
+                    inDisplayMath = false
+                }
+                i += 1
+                continue
+            }
+            if trimmedForMath == "$$" || (trimmedForMath.hasPrefix("$$") && !trimmedForMath.dropFirst(2).contains("$$")) {
+                counts.math += 1
+                inDisplayMath = true
                 i += 1
                 continue
             }

@@ -52,7 +52,8 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         let id = existingID ?? URLNormalizer.deterministicID(for: normalized)
 
         let extracted = try await loadAndExtract(url: url)
-        let downloaded = await Self.downloadAndRewriteImages(in: extracted.markdown, referer: url)
+        let normalizedEmbeds = Self.rewriteYouTubeImageSyntax(in: extracted.markdown)
+        let downloaded = await Self.downloadAndRewriteImages(in: normalizedEmbeds, referer: url)
         let cardResult = await Self.resolveBareURLLinkCards(in: downloaded.markdown)
         let titledMarkdown = cardResult.markdown
         var allAssets = downloaded.assets
@@ -440,6 +441,27 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard webView === hiddenWebView else { return }
         finishLoad(with: .failure(error))
+    }
+
+    // MARK: Embed Normalization
+
+    /// Defuddle sometimes emits YouTube iframes as `![](https://www.youtube.com/watch?v=...)`.
+    /// Rewrite them to standalone URL lines so they aren't downloaded as images and render as embeds.
+    nonisolated static func rewriteYouTubeImageSyntax(in markdown: String) -> String {
+        guard let regex = try? NSRegularExpression(
+            pattern: #"!\[[^\]]*\]\((https?://(?:(?:www\.)?youtube\.com/watch\?[^\s)]*v=[A-Za-z0-9_-]{6,}|youtu\.be/[A-Za-z0-9_-]{6,})[^\s)]*)\)"#,
+            options: [.caseInsensitive]
+        ) else { return markdown }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return markdown }
+        var output = markdown
+        for match in matches.reversed() {
+            guard let swiftRange = Range(match.range, in: output) else { continue }
+            let url = ns.substring(with: match.range(at: 1))
+            output.replaceSubrange(swiftRange, with: "\n\n\(url)\n\n")
+        }
+        return output
     }
 
     // MARK: Link Card Metadata Resolution
