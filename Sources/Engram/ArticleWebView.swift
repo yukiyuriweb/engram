@@ -1,0 +1,141 @@
+import AppKit
+import SwiftUI
+import WebKit
+
+/// Serves only the active article's `./assets/` directory via `engram-asset://article/<name>`,
+/// preventing rendered HTML from reading any other file in the Vault or filesystem.
+final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
+    var assetsDirectory: URL?
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url,
+              let assetsDir = assetsDirectory
+        else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+
+        let name = url.lastPathComponent
+        guard !name.isEmpty, !name.contains(".."), !name.contains("/") else {
+            urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+            return
+        }
+
+        let fileURL = assetsDir.appendingPathComponent(name).standardizedFileURL
+        guard fileURL.path.hasPrefix(assetsDir.standardizedFileURL.path + "/") else {
+            urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+            return
+        }
+
+        guard let data = try? Data(contentsOf: fileURL) else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+
+        let mime = Self.mimeType(for: fileURL.pathExtension.lowercased())
+        let response = URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil)
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+
+    private static func mimeType(for ext: String) -> String {
+        switch ext {
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        case "svg": return "image/svg+xml"
+        case "avif": return "image/avif"
+        default: return "application/octet-stream"
+        }
+    }
+}
+
+struct ArticleWebView: NSViewRepresentable {
+    let article: SavedArticleBundle
+    let fontSize: Double
+    let initialScroll: Double
+    let onScrollChange: (Double) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onScrollChange: onScrollChange)
+    }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let handler = ArticleAssetSchemeHandler()
+        let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(handler, forURLScheme: MarkdownHTMLRenderer.assetScheme)
+        config.userContentController.add(context.coordinator, name: "scroll")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        context.coordinator.schemeHandler = handler
+        return webView
+    }
+
+    func updateNSView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onScrollChange = onScrollChange
+        context.coordinator.schemeHandler?.assetsDirectory = article.assetsURL
+
+        if context.coordinator.loadedArticleID != article.id || context.coordinator.loadedBody != article.body {
+            context.coordinator.loadedArticleID = article.id
+            context.coordinator.loadedBody = article.body
+            context.coordinator.pendingScroll = initialScroll > 0.02 && initialScroll < 0.98 ? initialScroll : nil
+            let html = MarkdownHTMLRenderer.renderDocument(
+                metadata: article.metadata,
+                markdown: article.body,
+                fontSize: fontSize
+            )
+            webView.loadHTMLString(html, baseURL: nil)
+            context.coordinator.loadedFontSize = fontSize
+        } else if context.coordinator.loadedFontSize != fontSize {
+            context.coordinator.loadedFontSize = fontSize
+            webView.evaluateJavaScript("window.__engramSetFontSize(\(Int(fontSize.rounded())))")
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var schemeHandler: ArticleAssetSchemeHandler?
+        var loadedArticleID: String?
+        var loadedBody: String?
+        var loadedFontSize: Double?
+        var pendingScroll: Double?
+        var onScrollChange: (Double) -> Void
+
+        init(onScrollChange: @escaping (Double) -> Void) {
+            self.onScrollChange = onScrollChange
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let pos = pendingScroll {
+                pendingScroll = nil
+                webView.evaluateJavaScript("window.__engramRestoreScroll(\(pos))")
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+        ) {
+            if navigationAction.navigationType == .linkActivated, let url = navigationAction.request.url {
+                if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    NSWorkspace.shared.open(url)
+                }
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "scroll", let pos = message.body as? Double else { return }
+            Task { @MainActor in
+                onScrollChange(pos)
+            }
+        }
+    }
+}
