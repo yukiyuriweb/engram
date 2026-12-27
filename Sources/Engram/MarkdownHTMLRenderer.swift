@@ -607,6 +607,7 @@ enum MarkdownHTMLRenderer {
 
         // Convert Markdown-escaped punctuation inside math back to raw TeX.
         s = s.replacingOccurrences(of: "\\_", with: "_")
+        s = s.replacingOccurrences(of: "\\*", with: "*")
         s = s.replacingOccurrences(of: "\\[", with: "[")
         s = s.replacingOccurrences(of: "\\]", with: "]")
         s = s.replacingOccurrences(of: "\\{", with: "{")

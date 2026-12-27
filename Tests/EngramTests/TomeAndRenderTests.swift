@@ -198,6 +198,8 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertTrue(collapsedAligned.contains("\\\\ &= c"))
         let collapsedPlain = MarkdownHTMLRenderer.normalizeTex("P_A \\= sqrt(2)")
         XCTAssertEqual(collapsedPlain, "P_A = sqrt(2)")
+        let escapedStar = MarkdownHTMLRenderer.normalizeTex(#"\\tau^\* = A^\*"#)
+        XCTAssertEqual(escapedStar, #"\tau^* = A^*"#)
     }
 
     func testTableRowPreservesEscapedPipes() {
