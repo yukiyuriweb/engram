@@ -171,15 +171,15 @@ enum MarkdownHTMLRenderer {
           width: 100%;
           border-collapse: collapse;
           margin: 1.4em 0;
-          display: block;
-          overflow-x: auto;
-          font-size: 0.92em;
+          font-size: 0.9em;
+          line-height: 1.55;
         }
         th, td {
           border: 1px solid var(--border);
-          padding: 8px 12px;
+          padding: 8px 10px;
           text-align: left;
-          white-space: nowrap;
+          vertical-align: top;
+          overflow-wrap: anywhere;
         }
         th { background: var(--surface); font-weight: 600; }
         ul, ol { padding-left: 1.5em; margin: 1em 0; }
