@@ -209,6 +209,25 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           }
         }
 
+        // Replace Zenn Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/mermaid']")) {
+          const encoded = iframe.getAttribute("data-content") || "";
+          let source = "";
+          try { source = decodeURIComponent(encoded); } catch {}
+          if (!source) continue;
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          code.className = "language-mermaid";
+          code.textContent = source;
+          pre.appendChild(code);
+          const parent = iframe.parentNode;
+          if (parent) {
+            parent.insertBefore(pre, iframe);
+            iframe.style.display = "none";
+            restoredIframes.push({ placeholder: pre, iframe });
+          }
+        }
+
         // Replace Qiita Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
         for (const iframe of document.querySelectorAll("iframe[src*='qiita.com/embed-contents/mermaid']")) {
           const raw = iframe.getAttribute("data-content") || "";
@@ -278,6 +297,10 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           const w = img.naturalWidth || Number(img.getAttribute("width")) || 0;
           const h = img.naturalHeight || Number(img.getAttribute("height")) || 0;
           if ((w > 0 && w <= 48) || (h > 0 && h <= 48)) return false;
+          // Exclude decorative SVGs and images inside hidden elements.
+          if (src.toLowerCase().endsWith(".svg") && w <= 120) return false;
+          const rect = img.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && (rect.width <= 48 || rect.height <= 48)) return false;
           return true;
         }).length;
         const tables = Array.from(root.querySelectorAll("table")).filter((el) => !isChrome(el)).length;
