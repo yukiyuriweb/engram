@@ -30,6 +30,7 @@ final class EngramStore: ObservableObject {
     @Published var statusMessage: String?
     @Published var showRawMarkdown = false
     @Published var fontSize: Double
+    @Published var searchQuery = ""
     @Published private(set) var importProgress: BatchImportProgress?
 
     let rootURL: URL
@@ -59,20 +60,57 @@ final class EngramStore: ObservableObject {
         tomes.first { $0.isReadLater }
     }
 
-    /// Articles visible in the middle column for the current sidebar selection.
+    /// Articles visible in the middle column for the current sidebar selection and search query.
     var visibleArticles: [SavedArticleBundle] {
-        guard let tome = selectedTome else {
-            return articles
-        }
-        return tome.entries.compactMap { entry in
-            if let id = entry.articleID, let found = articles.first(where: { $0.id == id }) {
-                return found
+        let base: [SavedArticleBundle]
+        if let tome = selectedTome {
+            base = tome.entries.compactMap { entry in
+                if let id = entry.articleID, let found = articles.first(where: { $0.id == id }) {
+                    return found
+                }
+                let resolved = tome.fileURL.deletingLastPathComponent()
+                    .appendingPathComponent(entry.relativePath)
+                    .standardizedFileURL
+                return articles.first { $0.fileURL.standardizedFileURL == resolved }
             }
-            let resolved = tome.fileURL.deletingLastPathComponent()
-                .appendingPathComponent(entry.relativePath)
-                .standardizedFileURL
-            return articles.first { $0.fileURL.standardizedFileURL == resolved }
+        } else {
+            base = articles
         }
+        return Self.filter(articles: base, query: searchQuery)
+    }
+
+    static func filter(articles: [SavedArticleBundle], query: String) -> [SavedArticleBundle] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return articles }
+        return articles.filter { bundle in
+            if bundle.metadata.title.localizedCaseInsensitiveContains(trimmed) { return true }
+            if bundle.metadata.author.contains(where: { $0.localizedCaseInsensitiveContains(trimmed) }) { return true }
+            if bundle.metadata.url.localizedCaseInsensitiveContains(trimmed) { return true }
+            if bundle.body.localizedCaseInsensitiveContains(trimmed) { return true }
+            return false
+        }
+    }
+
+    var resurfacedArticles: [SavedArticleBundle] {
+        guard let ids = readingState.state.resurfaceState?.ids, !ids.isEmpty else { return [] }
+        return ids.compactMap { id in
+            guard let bundle = articles.first(where: { $0.id == id }),
+                  readingState.progress(for: id).status != .finished
+            else { return nil }
+            return bundle
+        }
+    }
+
+    func refreshResurface(now: Date = Date()) {
+        var rng = SystemRandomNumberGenerator()
+        let updated = ResurfacePicker.select(
+            from: articles,
+            progress: readingState.state.progress,
+            current: readingState.state.resurfaceState,
+            now: now,
+            using: &rng
+        )
+        readingState.updateResurfaceState(updated)
     }
 
     var selectedArticle: SavedArticleBundle? {
@@ -123,6 +161,7 @@ final class EngramStore: ObservableObject {
             }.value
             self.articles = loadedArticles
             self.tomes = loadedTomes
+            self.refreshResurface()
             if self.selectedArticleID == nil {
                 self.selectedArticleID = self.visibleArticles.first?.id
             }

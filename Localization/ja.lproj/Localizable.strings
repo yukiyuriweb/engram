@@ -94,3 +94,8 @@
 "Re-fetch partial/failed" = "一部欠け・失敗の取り直し";
 "No partial or failed articles to re-fetch." = "取り直す対象の記事はありません。";
 "Re-fetch finished: %lld now ok, %lld still partial/kept, %lld failed." = "取り直し完了: ok %1$lld 件・一部欠け/保持 %2$lld 件・失敗 %3$lld 件";
+
+/* Phase 4: Search and Resurfacing */
+"From Your Archive" = "久しぶりの記事";
+"Search title, author, or body" = "題名・著者・本文を検索";
+"No Matching Articles" = "一致する記事がありません";

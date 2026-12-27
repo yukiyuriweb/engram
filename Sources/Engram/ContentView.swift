@@ -240,13 +240,39 @@ struct ContentView: View {
     private var articleList: some View {
         List(selection: $store.selectedArticleID) {
             if let tome = store.selectedTome {
-                ForEach(store.visibleArticles) { article in
-                    ArticleRow(article: article, progress: store.progress(for: article.id))
-                        .tag(article.id)
-                        .contextMenu { articleContextMenu(article, in: tome) }
-                }
-                .onMove { source, destination in
-                    store.reorderTome(tome, fromOffsets: source, toOffset: destination)
+                if tome.isReadLater,
+                   store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   !store.resurfacedArticles.isEmpty {
+                    Section(String(localized: "From Your Archive")) {
+                        ForEach(store.resurfacedArticles) { article in
+                            ArticleRow(
+                                article: article,
+                                progress: store.progress(for: article.id),
+                                showSavedDateLabel: true
+                            )
+                            .tag(article.id)
+                            .contextMenu { articleContextMenu(article, in: tome) }
+                        }
+                    }
+                    Section(String(localized: "Read Later")) {
+                        ForEach(store.visibleArticles) { article in
+                            ArticleRow(article: article, progress: store.progress(for: article.id))
+                                .tag(article.id)
+                                .contextMenu { articleContextMenu(article, in: tome) }
+                        }
+                        .onMove { source, destination in
+                            store.reorderTome(tome, fromOffsets: source, toOffset: destination)
+                        }
+                    }
+                } else {
+                    ForEach(store.visibleArticles) { article in
+                        ArticleRow(article: article, progress: store.progress(for: article.id))
+                            .tag(article.id)
+                            .contextMenu { articleContextMenu(article, in: tome) }
+                    }
+                    .onMove { source, destination in
+                        store.reorderTome(tome, fromOffsets: source, toOffset: destination)
+                    }
                 }
             } else {
                 ForEach(store.visibleArticles) { article in
@@ -256,13 +282,18 @@ struct ContentView: View {
                 }
             }
         }
+        .searchable(text: $store.searchQuery, prompt: String(localized: "Search title, author, or body"))
         .overlay {
             if store.visibleArticles.isEmpty {
                 ContentUnavailableView(
-                    store.selectedTome == nil
-                        ? String(localized: "No Saved Articles")
-                        : String(localized: "This Tome Is Empty"),
-                    systemImage: store.selectedTome == nil ? "tray" : "book",
+                    !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? String(localized: "No Matching Articles")
+                        : store.selectedTome == nil
+                            ? String(localized: "No Saved Articles")
+                            : String(localized: "This Tome Is Empty"),
+                    systemImage: !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        ? "magnifyingglass"
+                        : store.selectedTome == nil ? "tray" : "book",
                     description: Text(store.selectedTome == nil
                         ? String(localized: "Articles are saved under ~/brain/engram/articles/.")
                         : String(localized: "Add saved articles to read them in order."))
@@ -331,6 +362,7 @@ struct ContentView: View {
 private struct ArticleRow: View {
     let article: SavedArticleBundle
     let progress: ArticleProgress
+    var showSavedDateLabel = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -341,7 +373,9 @@ private struct ArticleRow: View {
                     .foregroundStyle(progress.status == .finished ? .secondary : .primary)
                     .lineLimit(2)
                 Spacer(minLength: 6)
-                Text(shortDate(article.metadata.saved))
+                Text(showSavedDateLabel
+                     ? article.metadata.saved.formatted(date: .abbreviated, time: .omitted)
+                     : shortDate(article.metadata.saved))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

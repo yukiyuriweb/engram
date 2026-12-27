@@ -16,6 +16,7 @@ struct EngramAppState: Codable, Sendable {
     var progress: [String: ArticleProgress] = [:]
     var recentTomeIDs: [String] = []
     var fontSize: Double = 16
+    var resurfaceState: ResurfaceState?
 }
 
 /// Persists mutable reading state separately from immutable article bundles.
@@ -81,6 +82,12 @@ final class ReadingStateStore {
 
     func setFontSize(_ size: Double) {
         state.fontSize = min(28, max(12, size))
+        scheduleSave()
+    }
+
+    func updateResurfaceState(_ updated: ResurfaceState) {
+        guard state.resurfaceState != updated else { return }
+        state.resurfaceState = updated
         scheduleSave()
     }
 
