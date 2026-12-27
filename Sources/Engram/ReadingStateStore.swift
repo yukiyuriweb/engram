@@ -17,6 +17,8 @@ struct EngramAppState: Codable, Sendable {
     var recentTomeIDs: [String] = []
     var fontSize: Double = 16
     var resurfaceState: ResurfaceState?
+    var feeds: [Feed]?
+    var feedArticles: [FeedArticle]?
 }
 
 /// Persists mutable reading state separately from immutable article bundles.
@@ -88,6 +90,12 @@ final class ReadingStateStore {
     func updateResurfaceState(_ updated: ResurfaceState) {
         guard state.resurfaceState != updated else { return }
         state.resurfaceState = updated
+        scheduleSave()
+    }
+
+    func updateFeeds(_ feeds: [Feed], articles: [FeedArticle]) {
+        state.feeds = feeds
+        state.feedArticles = articles
         scheduleSave()
     }
 

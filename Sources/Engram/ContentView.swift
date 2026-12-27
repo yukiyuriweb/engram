@@ -1,10 +1,16 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
+import WebKit
 
 struct ContentView: View {
     @ObservedObject var store: EngramStore
+    @StateObject private var feedWebHolder = LiveFeedWebViewHolder()
     @State private var showingAddURLSheet = false
     @State private var urlInput = ""
+    @State private var showingAddFeedSheet = false
+    @State private var feedURLInput = ""
+    @State private var showingOPMLImporter = false
     @State private var showingBatchImportSheet = false
     @State private var showingCalendarImportSheet = false
     @State private var showingNewTomeSheet = false
@@ -12,6 +18,7 @@ struct ContentView: View {
     @State private var renamingTome: Tome?
     @State private var renameInput = ""
     @State private var pickingTomeForArticle: SavedArticleBundle?
+    @State private var pickingTomeForFeedArticle: FeedArticle?
     @State private var deletingArticle: SavedArticleBundle?
 
     var body: some View {
@@ -38,6 +45,15 @@ struct ContentView: View {
             }
             ToolbarItem(placement: .automatic) {
                 Menu {
+                    Button(String(localized: "Add Feed…")) {
+                        feedURLInput = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if !feedURLInput.hasPrefix("http") { feedURLInput = "" }
+                        showingAddFeedSheet = true
+                    }
+                    Button(String(localized: "Import OPML…")) {
+                        showingOPMLImporter = true
+                    }
+                    Divider()
                     Button(String(localized: "Add Multiple URLs…")) {
                         showingBatchImportSheet = true
                     }
@@ -65,10 +81,15 @@ struct ContentView: View {
             }
             ToolbarItem(placement: .automatic) {
                 Button {
-                    store.reload()
+                    if store.sidebarSelection?.isFeedScope == true {
+                        store.refreshFeeds()
+                    } else {
+                        store.reload()
+                    }
                 } label: {
                     Label(String(localized: "Reload"), systemImage: "arrow.clockwise")
                 }
+                .disabled(store.isRefreshingFeeds)
             }
         }
         .sheet(isPresented: $showingAddURLSheet) {
@@ -106,6 +127,31 @@ struct ContentView: View {
         }
         .sheet(item: $pickingTomeForArticle) { article in
             TomePickerSheet(store: store, article: article)
+        }
+        .sheet(item: $pickingTomeForFeedArticle) { feedArticle in
+            FeedTomePickerSheet(store: store, feedArticle: feedArticle, liveWebView: feedWebHolder.webView)
+        }
+        .sheet(isPresented: $showingAddFeedSheet) {
+            TextPromptSheet(
+                title: String(localized: "Add Feed"),
+                placeholder: "https://zenn.dev/topics/swift",
+                text: $feedURLInput,
+                actionTitle: String(localized: "Add")
+            ) { url in
+                store.subscribeFeed(url)
+            }
+        }
+        .fileImporter(
+            isPresented: $showingOPMLImporter,
+            allowedContentTypes: [UTType(filenameExtension: "opml") ?? .xml, .xml]
+        ) { result in
+            if case .success(let url) = result,
+               url.startAccessingSecurityScopedResource() {
+                defer { url.stopAccessingSecurityScopedResource() }
+                if let data = try? Data(contentsOf: url) {
+                    store.importOPML(data: data)
+                }
+            }
         }
         .confirmationDialog(
             String(localized: "Move article to Trash?"),
@@ -233,11 +279,145 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Section(String(localized: "Feeds")) {
+                Label {
+                    HStack {
+                        Text(String(localized: "All Feeds"))
+                        Spacer()
+                        if store.totalFeedUnread > 0 {
+                            Text("\(store.totalFeedUnread)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } icon: {
+                    Image(systemName: "dot.radiowaves.up.forward")
+                }
+                .tag(SidebarSelection.allFeeds)
+                .contextMenu {
+                    Button(String(localized: "Refresh Feeds")) {
+                        store.refreshFeeds()
+                    }
+                    Button(String(localized: "Mark All as Read")) {
+                        store.markAllFeedArticlesRead(feedURL: nil)
+                    }
+                }
+
+                ForEach(store.feeds) { feed in
+                    let unread = store.unreadCount(forFeed: feed.url)
+                    Label {
+                        HStack {
+                            Text(feed.title)
+                                .lineLimit(1)
+                            Spacer()
+                            if unread > 0 {
+                                Text("\(unread)")
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } icon: {
+                        Image(systemName: feed.looksDead ? "xmark.octagon" : (store.feedErrors[feed.url] != nil ? "exclamationmark.triangle" : "dot.radiowaves.up.forward"))
+                            .foregroundStyle(feed.looksDead ? Color.red : (store.feedErrors[feed.url] != nil ? Color.orange : Color.secondary))
+                    }
+                    .tag(SidebarSelection.feed(feed.url))
+                    .contextMenu {
+                        Button(String(localized: "Mark All as Read")) {
+                            store.markAllFeedArticlesRead(feedURL: feed.url)
+                        }
+                        Button(String(localized: "Copy Feed URL")) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(feed.url, forType: .string)
+                        }
+                        Divider()
+                        Button(String(localized: "Unsubscribe"), role: .destructive) {
+                            store.unsubscribeFeed(feed.url)
+                        }
+                    }
+                }
+
+                Button {
+                    feedURLInput = ""
+                    showingAddFeedSheet = true
+                } label: {
+                    Label(String(localized: "Add Feed…"), systemImage: "plus.circle")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .navigationTitle("Engram")
     }
 
+    @ViewBuilder
     private var articleList: some View {
+        if store.sidebarSelection?.isFeedScope == true {
+            feedArticleList
+        } else {
+            savedArticleList
+        }
+    }
+
+    private var feedArticleList: some View {
+        List(selection: $store.selectedFeedArticleKey) {
+            ForEach(store.visibleFeedArticles) { item in
+                FeedArticleRow(article: item, feedTitle: store.feedTitle(for: item.feed))
+                    .tag(item.key)
+                    .contextMenu {
+                        Button(String(localized: "Save to Read Later")) {
+                            store.saveFeedArticle(item, to: store.readLaterTome, liveWebView: feedWebHolder.webView)
+                        }
+                        Button(String(localized: "Add to Tome…")) {
+                            pickingTomeForFeedArticle = item
+                        }
+                        Divider()
+                        Button(item.read ? String(localized: "Mark as Unread") : String(localized: "Mark as Read")) {
+                            store.setFeedArticleRead(item.key, !item.read)
+                        }
+                        Button(String(localized: "Open in Browser")) {
+                            if let url = URL(string: item.link) {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+            }
+        }
+        .onChange(of: store.selectedFeedArticleKey) { _, newKey in
+            if let newKey {
+                store.setFeedArticleRead(newKey, true)
+            }
+        }
+        .searchable(text: $store.searchQuery, prompt: String(localized: "Search feeds"))
+        .toolbar {
+            ToolbarItem(placement: .automatic) {
+                Toggle(isOn: $store.feedUnreadOnly) {
+                    Label(String(localized: "Unread Only"), systemImage: store.feedUnreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+            }
+        }
+        .overlay {
+            if store.visibleFeedArticles.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "No Feed Articles"),
+                    systemImage: "dot.radiowaves.up.forward",
+                    description: Text(store.feeds.isEmpty
+                        ? String(localized: "Add a feed or import an OPML file from the Import menu.")
+                        : String(localized: "Refresh feeds or turn off Unread Only."))
+                )
+            }
+        }
+        .navigationTitle(feedScopeTitle)
+    }
+
+    private var feedScopeTitle: String {
+        if case .feed(let url) = store.sidebarSelection {
+            return store.feedTitle(for: url) ?? url
+        }
+        return String(localized: "All Feeds")
+    }
+
+    private var savedArticleList: some View {
         List(selection: $store.selectedArticleID) {
             if let tome = store.selectedTome {
                 if tome.isReadLater,
@@ -343,7 +523,67 @@ struct ContentView: View {
 
     @ViewBuilder
     private var detailView: some View {
-        if let article = store.selectedArticle {
+        if store.sidebarSelection?.isFeedScope == true {
+            if let feedArticle = store.selectedFeedArticle {
+                FeedWebView(urlString: feedArticle.link, holder: feedWebHolder)
+                    .toolbar {
+                        ToolbarItemGroup(placement: .automatic) {
+                            Button {
+                                store.selectAdjacentFeedArticle(delta: -1)
+                            } label: {
+                                Label(String(localized: "Previous"), systemImage: "chevron.up")
+                            }
+                            .keyboardShortcut("k", modifiers: [])
+
+                            Button {
+                                store.selectAdjacentFeedArticle(delta: 1)
+                            } label: {
+                                Label(String(localized: "Next"), systemImage: "chevron.down")
+                            }
+                            .keyboardShortcut("j", modifiers: [])
+
+                            Button {
+                                store.saveFeedArticle(feedArticle, to: store.readLaterTome, liveWebView: feedWebHolder.webView)
+                            } label: {
+                                Label(String(localized: "Save to Read Later"), systemImage: "bookmark")
+                            }
+                            .keyboardShortcut("l", modifiers: [])
+
+                            Button {
+                                pickingTomeForFeedArticle = feedArticle
+                            } label: {
+                                Label(String(localized: "Add to Tome"), systemImage: "book.closed")
+                            }
+                            .keyboardShortcut("t", modifiers: [])
+
+                            Button {
+                                store.setFeedArticleRead(feedArticle.key, !feedArticle.read)
+                            } label: {
+                                Label(
+                                    feedArticle.read ? String(localized: "Mark as Unread") : String(localized: "Mark as Read"),
+                                    systemImage: feedArticle.read ? "circle" : "checkmark.circle"
+                                )
+                            }
+                            .keyboardShortcut("m", modifiers: [])
+
+                            Button {
+                                if let url = URL(string: feedArticle.link) {
+                                    NSWorkspace.shared.open(url)
+                                }
+                            } label: {
+                                Label(String(localized: "Open in Browser"), systemImage: "safari")
+                            }
+                            .keyboardShortcut("o", modifiers: [])
+                        }
+                    }
+            } else {
+                ContentUnavailableView(
+                    String(localized: "No Article Selected"),
+                    systemImage: "safari",
+                    description: Text(String(localized: "Select a feed article to view its original web page."))
+                )
+            }
+        } else if let article = store.selectedArticle {
             ArticleReaderView(
                 store: store,
                 article: article,
@@ -873,5 +1113,118 @@ private struct AdventCalendarImportSheet: View {
                 errorMessage = error.localizedDescription
             }
         }
+    }
+}
+
+private struct FeedArticleRow: View {
+    let article: FeedArticle
+    let feedTitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Circle()
+                    .fill(article.read ? Color.clear : Color.accentColor)
+                    .frame(width: 7, height: 7)
+                Text(article.title.isEmpty ? article.link : article.title)
+                    .font(.headline)
+                    .foregroundStyle(article.read ? .secondary : .primary)
+                    .lineLimit(2)
+                Spacer(minLength: 6)
+                Text(shortDate(article.date))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let feedTitle {
+                Text(feedTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let excerpt = article.excerpt, !excerpt.isEmpty {
+                Text(excerpt)
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func shortDate(_ date: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        if cal.isDateInYesterday(date) {
+            return String(localized: "Yesterday")
+        }
+        return date.formatted(.dateTime.month().day())
+    }
+}
+
+private struct FeedTomePickerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store: EngramStore
+    let feedArticle: FeedArticle
+    let liveWebView: WKWebView?
+
+    @State private var query = ""
+    @State private var newName = ""
+
+    private var filtered: [Tome] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return store.orderedTomesForPicker }
+        return store.orderedTomesForPicker.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(String(localized: "Save Feed Article to Tome"))
+                .font(.headline)
+            TextField(String(localized: "Filter Tomes…"), text: $query)
+                .textFieldStyle(.roundedBorder)
+
+            List(filtered) { tome in
+                Button {
+                    store.saveFeedArticle(feedArticle, to: tome, liveWebView: liveWebView)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Image(systemName: tome.isReadLater ? "bookmark" : "book.closed")
+                        Text(tome.isReadLater ? String(localized: "Read Later") : tome.title)
+                        Spacer()
+                        Text("\(tome.entries.count)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(width: 360, height: 220)
+
+            Divider()
+
+            HStack {
+                TextField(String(localized: "New Tome name…"), text: $newName)
+                    .textFieldStyle(.roundedBorder)
+                Button(String(localized: "Create & Save")) {
+                    if let created = store.createTome(title: newName) {
+                        store.saveFeedArticle(feedArticle, to: created, liveWebView: liveWebView)
+                        dismiss()
+                    }
+                }
+                .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            HStack {
+                Spacer()
+                Button(String(localized: "Cancel"), role: .cancel) {
+                    dismiss()
+                }
+            }
+        }
+        .padding(20)
     }
 }

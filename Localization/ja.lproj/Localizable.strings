@@ -99,3 +99,33 @@
 "From Your Archive" = "久しぶりの記事";
 "Search title, author, or body" = "題名・著者・本文を検索";
 "No Matching Articles" = "一致する記事がありません";
+
+/* RSS Feeds */
+"Feeds" = "フィード";
+"All Feeds" = "すべてのフィード";
+"Add Feed" = "フィードを追加";
+"Add Feed…" = "フィードを追加…";
+"Add" = "追加";
+"Import OPML…" = "OPML を読み込む…";
+"Refresh Feeds" = "フィードを更新";
+"Mark All as Read" = "すべて既読にする";
+"Mark as Read" = "既読にする";
+"Copy Feed URL" = "フィード URL をコピー";
+"Unsubscribe" = "購読解除";
+"Open in Browser" = "ブラウザで開く";
+"Search feeds" = "フィードを検索";
+"Unread Only" = "未読のみ";
+"No Feed Articles" = "フィード記事がありません";
+"Add a feed or import an OPML file from the Import menu." = "取り込みメニューからフィードを追加するか、OPML を読み込んでください。";
+"Refresh feeds or turn off Unread Only." = "フィードを更新するか、「未読のみ」をオフにしてください。";
+"Select a feed article to view its original web page." = "記事を選ぶと元の Web ページを表示します。";
+"Save Feed Article to Tome" = "フィード記事を Tome に保存";
+"Create & Save" = "作成して保存";
+"Invalid feed URL." = "無効なフィード URL です。";
+"Adding feed…" = "フィードを追加中…";
+"Subscribed to “%@”." = "「%@」を購読しました。";
+"No feeds found in OPML." = "OPML にフィードが見つかりませんでした。";
+"Imported %lld feeds." = "%lld 件のフィードを読み込みました。";
+"Unsubscribed (saved articles were kept)." = "購読を解除しました（保存済み記事は残っています）。";
+"Updating feeds…" = "フィードを更新中…";
+"Feeds updated." = "フィードを更新しました。";

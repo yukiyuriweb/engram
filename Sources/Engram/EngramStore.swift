@@ -1,9 +1,19 @@
 import AppKit
 import Foundation
+import WebKit
 
 enum SidebarSelection: Hashable {
     case allArticles
     case tome(String)
+    case allFeeds
+    case feed(String)
+
+    var isFeedScope: Bool {
+        switch self {
+        case .allFeeds, .feed: return true
+        case .allArticles, .tome: return false
+        }
+    }
 }
 
 struct BatchImportProgress: Sendable {
@@ -24,8 +34,14 @@ struct BatchImportProgress: Sendable {
 final class EngramStore: ObservableObject {
     @Published private(set) var articles: [SavedArticleBundle] = []
     @Published private(set) var tomes: [Tome] = []
+    @Published private(set) var feeds: [Feed] = []
+    @Published private(set) var feedArticles: [FeedArticle] = []
+    @Published private(set) var feedErrors: [String: String] = [:]
+    @Published private(set) var isRefreshingFeeds = false
+    @Published var feedUnreadOnly = false
     @Published var sidebarSelection: SidebarSelection? = .allArticles
     @Published var selectedArticleID: String?
+    @Published var selectedFeedArticleKey: String?
     @Published private(set) var isWorking = false
     @Published var statusMessage: String?
     @Published var showRawMarkdown = false
@@ -48,6 +64,8 @@ final class EngramStore: ObservableObject {
         self.rootURL = rootURL
         self.readingState = resolvedState
         self.fontSize = resolvedState.state.fontSize
+        self.feeds = resolvedState.state.feeds ?? []
+        self.feedArticles = (resolvedState.state.feedArticles ?? []).sorted { $0.date > $1.date }
         reload()
     }
 
@@ -396,6 +414,244 @@ final class EngramStore: ObservableObject {
             self.importProgress = nil
             self.importTask = nil
         }
+    }
+
+    // MARK: RSS Feeds
+
+    static let keepPerFeed = 200
+
+    var totalFeedUnread: Int {
+        feedArticles.filter { !$0.read }.count
+    }
+
+    func unreadCount(forFeed feedURL: String) -> Int {
+        feedArticles.filter { $0.feed == feedURL && !$0.read }.count
+    }
+
+    func feedTitle(for url: String) -> String? {
+        feeds.first { $0.url == url }?.title
+    }
+
+    var visibleFeedArticles: [FeedArticle] {
+        let scopeURL: String?
+        if case .feed(let url) = sidebarSelection { scopeURL = url }
+        else { scopeURL = nil }
+
+        var list = feedArticles.filter { article in
+            (scopeURL == nil || article.feed == scopeURL)
+                && (!feedUnreadOnly || !article.read || article.key == selectedFeedArticleKey)
+        }
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !q.isEmpty {
+            list = list.filter {
+                $0.title.localizedCaseInsensitiveContains(q)
+                    || ($0.excerpt ?? "").localizedCaseInsensitiveContains(q)
+            }
+        }
+        return list
+    }
+
+    var selectedFeedArticle: FeedArticle? {
+        guard let selectedFeedArticleKey else { return nil }
+        return feedArticles.first { $0.key == selectedFeedArticleKey }
+    }
+
+    func subscribeFeed(_ rawInput: String) {
+        let input = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty,
+              let url = URL(string: input.contains("://") ? input : "https://" + input)
+        else {
+            statusMessage = String(localized: "Invalid feed URL.")
+            return
+        }
+        isWorking = true
+        statusMessage = String(localized: "Adding feed…")
+        Task {
+            defer { isWorking = false }
+            do {
+                let (feedURL, parsed) = try await Fetcher.discover(url)
+                let urlString = feedURL.absoluteString
+                if !feeds.contains(where: { $0.url == urlString }) {
+                    feeds.append(Feed(url: urlString, title: parsed.title.isEmpty ? urlString : parsed.title, siteURL: parsed.siteURL))
+                    mergeFeed(parsed, into: urlString)
+                    readingState.updateFeeds(feeds, articles: feedArticles)
+                }
+                sidebarSelection = .feed(urlString)
+                statusMessage = String(localized: "Subscribed to “\(parsed.title.isEmpty ? urlString : parsed.title)”.")
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func importOPML(data: Data) {
+        let discovered = OPMLParser.parse(data)
+        guard !discovered.isEmpty else {
+            statusMessage = String(localized: "No feeds found in OPML.")
+            return
+        }
+        var added = 0
+        for entry in discovered where !feeds.contains(where: { $0.url == entry.url }) {
+            feeds.append(Feed(url: entry.url, title: entry.title))
+            added += 1
+        }
+        readingState.updateFeeds(feeds, articles: feedArticles)
+        statusMessage = String(localized: "Imported \(added) feeds.")
+        if added > 0 { refreshFeeds() }
+    }
+
+    func unsubscribeFeed(_ feedURL: String) {
+        feeds.removeAll { $0.url == feedURL }
+        feedArticles.removeAll { $0.feed == feedURL }
+        feedErrors[feedURL] = nil
+        if case .feed(let current) = sidebarSelection, current == feedURL {
+            sidebarSelection = .allFeeds
+        }
+        readingState.updateFeeds(feeds, articles: feedArticles)
+        statusMessage = String(localized: "Unsubscribed (saved articles were kept).")
+    }
+
+    func setFeedArticleRead(_ key: String, _ read: Bool) {
+        guard let i = feedArticles.firstIndex(where: { $0.key == key }), feedArticles[i].read != read else { return }
+        feedArticles[i].read = read
+        readingState.updateFeeds(feeds, articles: feedArticles)
+    }
+
+    func markAllFeedArticlesRead(feedURL: String?) {
+        for i in feedArticles.indices where feedURL == nil || feedArticles[i].feed == feedURL {
+            feedArticles[i].read = true
+        }
+        readingState.updateFeeds(feeds, articles: feedArticles)
+    }
+
+    func refreshFeeds() {
+        guard !isRefreshingFeeds, !feeds.isEmpty else { return }
+        isRefreshingFeeds = true
+        statusMessage = String(localized: "Updating feeds…")
+        let urls = feeds.map(\.url)
+        Task {
+            await withTaskGroup(of: (String, Result<ParsedFeed, Error>).self) { group in
+                for url in urls {
+                    group.addTask {
+                        do {
+                            guard let u = URL(string: url) else { throw FeedError.notFound }
+                            return (url, .success(try await Fetcher.fetch(u)))
+                        } catch {
+                            return (url, .failure(error))
+                        }
+                    }
+                }
+                for await (url, result) in group {
+                    guard let i = feeds.firstIndex(where: { $0.url == url }) else { continue }
+                    switch result {
+                    case .success(let parsed):
+                        if !parsed.title.isEmpty { feeds[i].title = parsed.title }
+                        feeds[i].siteURL = parsed.siteURL ?? feeds[i].siteURL
+                        feeds[i].failures = nil
+                        feedErrors[url] = nil
+                        mergeFeed(parsed, into: url)
+                    case .failure(let error):
+                        if Fetcher.isPermanent(error) { feeds[i].failures = (feeds[i].failures ?? 0) + 1 }
+                        feedErrors[url] = error.localizedDescription
+                    }
+                }
+            }
+            readingState.updateFeeds(feeds, articles: feedArticles)
+            isRefreshingFeeds = false
+            statusMessage = String(localized: "Feeds updated.")
+        }
+    }
+
+    func mergeFeed(_ parsed: ParsedFeed, into url: String) {
+        let now = Date()
+        var index: [String: Int] = [:]
+        for (i, a) in feedArticles.enumerated() where a.feed == url { index[a.id] = i }
+        for item in parsed.items {
+            let date = item.date ?? item.updated
+            if let i = index[item.id] {
+                feedArticles[i].title = item.title
+                feedArticles[i].link = item.link
+                feedArticles[i].image = item.image
+                feedArticles[i].excerpt = item.excerpt
+                if let date { feedArticles[i].date = date }
+            } else {
+                index[item.id] = feedArticles.count
+                feedArticles.append(
+                    FeedArticle(
+                        id: item.id,
+                        feed: url,
+                        title: item.title,
+                        link: item.link,
+                        date: date ?? now,
+                        read: false,
+                        image: item.image,
+                        excerpt: item.excerpt
+                    )
+                )
+            }
+        }
+        feedArticles.sort { $0.date > $1.date }
+        let current = Set(parsed.items.map(\.id))
+        var kept = 0
+        feedArticles.removeAll { a in
+            guard a.feed == url, !current.contains(a.id) else { return false }
+            kept += 1
+            return kept > Self.keepPerFeed
+        }
+    }
+
+    /// Saves an RSS feed article as a durable Markdown bundle (reusing the loaded web view when available),
+    /// adds it to `targetTome`, marks it read, and advances to the next feed article.
+    func saveFeedArticle(_ article: FeedArticle, to targetTome: Tome?, liveWebView: WKWebView? = nil) {
+        setFeedArticleRead(article.key, true)
+        selectAdjacentFeedArticle(delta: 1)
+        isWorking = true
+        statusMessage = String(localized: "Saving article…")
+
+        Task {
+            defer { isWorking = false }
+            do {
+                let result = try await extractor.fetchAndConvert(url: article.link, liveWebView: liveWebView)
+                let bundle = try await Task.detached(priority: .utility) {
+                    try ArticleBundleStore.save(
+                        metadata: result.metadata,
+                        body: result.body,
+                        assets: result.assets,
+                        root: self.rootURL
+                    )
+                }.value
+                upsert(bundle)
+                if let targetTome {
+                    add(article: bundle, to: targetTome)
+                }
+                statusMessage = bundle.metadata.conversion == .ok
+                    ? String(localized: "Saved cleanly.")
+                    : String(localized: "Saved with missing structures.")
+            } catch {
+                let (failedMeta, emptyBody) = ArticleExtractor.makeFailedRecord(url: article.link, error: error)
+                if let bundle = try? await Task.detached(priority: .utility, operation: {
+                    try ArticleBundleStore.save(metadata: failedMeta, body: emptyBody, root: self.rootURL)
+                }).value {
+                    upsert(bundle)
+                    if let targetTome {
+                        add(article: bundle, to: targetTome)
+                    }
+                }
+                statusMessage = String(localized: "Saved URL only (conversion failed).")
+            }
+        }
+    }
+
+    func selectAdjacentFeedArticle(delta: Int) {
+        let list = visibleFeedArticles
+        guard !list.isEmpty else { return }
+        guard let currentKey = selectedFeedArticleKey,
+              let index = list.firstIndex(where: { $0.key == currentKey }) else {
+            selectedFeedArticleKey = list.first?.key
+            return
+        }
+        let next = max(0, min(list.count - 1, index + delta))
+        selectedFeedArticleKey = list[next].key
     }
 
     func saveNow() {

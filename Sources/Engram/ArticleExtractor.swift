@@ -43,7 +43,8 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     func fetchAndConvert(
         url rawURL: String,
         existingID: String? = nil,
-        savedAt: Date = Date()
+        savedAt: Date = Date(),
+        liveWebView: WKWebView? = nil
     ) async throws -> (metadata: ArticleMetadata, body: String, assets: [(fileName: String, data: Data)]) {
         guard let normalized = URLNormalizer.normalize(rawURL),
               let url = URL(string: normalized)
@@ -51,7 +52,15 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
 
         let id = existingID ?? URLNormalizer.deterministicID(for: normalized)
 
-        let extracted = try await loadAndExtract(url: url)
+        let extracted: ExtractedArticleResult
+        if let liveWebView,
+           !liveWebView.isLoading,
+           let loadedURL = liveWebView.url,
+           URLNormalizer.normalize(loadedURL.absoluteString) == normalized {
+            extracted = try await Self.extract(from: liveWebView)
+        } else {
+            extracted = try await loadAndExtract(url: url)
+        }
         let normalizedEmbeds = Self.rewriteYouTubeImageSyntax(in: extracted.markdown)
         let downloaded = await Self.downloadAndRewriteImages(in: normalizedEmbeds, referer: url)
         let cardResult = await Self.resolveBareURLLinkCards(in: downloaded.markdown)
