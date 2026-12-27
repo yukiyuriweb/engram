@@ -189,6 +189,45 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     }
 
     nonisolated static let extractScript = """
+        // Replace Zenn link card iframes with plain Markdown links using their `data-content` URL.
+        const restoredIframes = [];
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/card']")) {
+          const encoded = iframe.getAttribute("data-content") || "";
+          let targetURL = "";
+          try { targetURL = decodeURIComponent(encoded); } catch {}
+          if (!targetURL || !/^https?:\\/\\//i.test(targetURL)) continue;
+          const link = document.createElement("a");
+          link.href = targetURL;
+          link.textContent = targetURL;
+          const parent = iframe.parentNode;
+          if (parent) {
+            const p = document.createElement("p");
+            p.appendChild(link);
+            parent.insertBefore(p, iframe);
+            iframe.style.display = "none";
+            restoredIframes.push({ placeholder: p, iframe });
+          }
+        }
+
+        // Replace Qiita Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
+        for (const iframe of document.querySelectorAll("iframe[src*='qiita.com/embed-contents/mermaid']")) {
+          const raw = iframe.getAttribute("data-content") || "";
+          let source = "";
+          try { source = JSON.parse(raw).data || ""; } catch {}
+          if (!source) continue;
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          code.className = "language-mermaid";
+          code.textContent = source;
+          pre.appendChild(code);
+          const parent = iframe.parentNode;
+          if (parent) {
+            parent.insertBefore(pre, iframe);
+            iframe.style.display = "none";
+            restoredIframes.push({ placeholder: pre, iframe });
+          }
+        }
+
         const root =
           document.querySelector(".znc") ||
           document.querySelector(".it-MdContent") ||
@@ -196,7 +235,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           document.querySelector("article, main, [role='main']") ||
           document.body;
 
-        const isChrome = (el) => Boolean(el.closest("header, footer, nav, aside, [role='complementary']"));
+        const isChrome = (el) => Boolean(el.closest("header, footer, nav, aside, [role='complementary'], [id*='discussion'], [class*='discussion']"));
 
         // Ensure collapsed <details> remain expanded in the extracted output.
         const reopenedDetails = [];
@@ -227,10 +266,15 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           const code = pre.querySelector("code") || pre;
           return (code.textContent || "").replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
         });
+        const isUIImage = (img, src) => {
+          if (/\\/avatar\\//i.test(src) || /images\\/drawing\\/discussion\\.png/i.test(src)) return true;
+          if (/emptyImg/i.test(img.className || "")) return true;
+          return false;
+        };
         const images = Array.from(root.querySelectorAll("img")).filter((img) => {
           if (isChrome(img)) return false;
           const src = img.getAttribute("data-src") || img.getAttribute("src") || "";
-          if (!src || src.startsWith("data:")) return false;
+          if (!src || src.startsWith("data:") || isUIImage(img, src)) return false;
           const w = img.naturalWidth || Number(img.getAttribute("width")) || 0;
           const h = img.naturalHeight || Number(img.getAttribute("height")) || 0;
           if ((w > 0 && w <= 48) || (h > 0 && h <= 48)) return false;
@@ -307,6 +351,10 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         } finally {
           for (const d of reopenedDetails) d.removeAttribute("open");
           for (const m of restoredCallouts) m.remove();
+          for (const r of restoredIframes) {
+            r.placeholder.remove();
+            r.iframe.style.display = "";
+          }
         }
         """
 
