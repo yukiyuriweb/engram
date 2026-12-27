@@ -20,9 +20,10 @@ enum MarkdownHTMLRenderer {
     static func renderDocument(
         metadata: ArticleMetadata,
         markdown: String,
-        fontSize: Double = 16
+        fontSize: Double = 16,
+        linkCards: [String: LinkCardInfo] = [:]
     ) -> String {
-        let bodyHTML = renderBody(markdown, articleID: metadata.id)
+        let bodyHTML = renderBody(markdown, articleID: metadata.id, linkCards: linkCards)
         let titleHTML = escapeHTML(metadata.title.isEmpty ? metadata.url : metadata.title)
         let metaParts = buildMetaParts(metadata)
         let metaHTML = metaParts.isEmpty ? "" : "<div class=\"article-meta\">\(metaParts.joined(separator: " · "))</div>"
@@ -215,13 +216,14 @@ enum MarkdownHTMLRenderer {
         }
         a.link-card {
           display: flex;
-          flex-direction: column;
-          gap: 4px;
+          flex-direction: row;
+          align-items: stretch;
+          gap: 14px;
           margin: 1.25em 0;
-          padding: 14px 16px;
           background: var(--surface);
           border: 1px solid var(--border);
           border-radius: 10px;
+          overflow: hidden;
           color: var(--text);
           text-decoration: none;
           transition: border-color 0.15s ease;
@@ -230,18 +232,50 @@ enum MarkdownHTMLRenderer {
           border-color: var(--accent);
           text-decoration: none;
         }
+        .link-card-body {
+          flex: 1 1 auto;
+          min-width: 0;
+          display: flex;
+          flex-direction: column;
+          justify-content: center;
+          gap: 4px;
+          padding: 12px 16px;
+        }
         .link-card-title {
-          font-size: 0.96em;
+          font-size: 0.95em;
           font-weight: 600;
           line-height: 1.45;
           color: var(--text);
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
+        }
+        .link-card-desc {
+          font-size: 0.8em;
+          line-height: 1.45;
+          color: var(--muted);
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
         }
         .link-card-host {
-          font-size: 0.8em;
+          font-size: 0.78em;
           color: var(--muted);
           overflow: hidden;
           text-overflow: ellipsis;
           white-space: nowrap;
+        }
+        .link-card-thumb {
+          flex: 0 0 180px;
+          width: 180px;
+          min-height: 104px;
+          margin: 0;
+          border-radius: 0;
+          object-fit: cover;
+          display: block;
+          background: var(--border);
         }
         .engram-math-display {
           display: block;
@@ -349,7 +383,7 @@ enum MarkdownHTMLRenderer {
         """
     }
 
-    static func renderBody(_ markdown: String, articleID: String = "article") -> String {
+    static func renderBody(_ markdown: String, articleID: String = "article", linkCards: [String: LinkCardInfo] = [:]) -> String {
         let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var html: [String] = []
         var i = 0
@@ -435,7 +469,7 @@ enum MarkdownHTMLRenderer {
             }
 
             // Standalone Markdown link line (`[Title](https://...)`) rendered as a quiet link card.
-            if let card = renderStandaloneLinkCard(trimmed) {
+            if let card = renderStandaloneLinkCard(trimmed, articleID: articleID, linkCards: linkCards) {
                 html.append(card)
                 i += 1
                 continue
@@ -516,7 +550,7 @@ enum MarkdownHTMLRenderer {
                 if nextTrimmed.isEmpty || nextTrimmed.hasPrefix("#") || nextTrimmed.hasPrefix(">")
                     || parseOpeningFence(lines[i]) != nil || isUnorderedListItem(nextTrimmed)
                     || parseOrderedListItem(nextTrimmed) != nil
-                    || renderStandaloneLinkCard(nextTrimmed) != nil
+                    || renderStandaloneLinkCard(nextTrimmed, articleID: articleID, linkCards: linkCards) != nil
                     || renderStandaloneEmbed(nextTrimmed, fallbackLines: [], articleID: articleID) != nil {
                     break
                 }
@@ -557,7 +591,11 @@ enum MarkdownHTMLRenderer {
         pattern: #"^\[([^\]]+)\]\((https?://[^)\s]+)\)$"#
     )
 
-    private static func renderStandaloneLinkCard(_ trimmed: String) -> String? {
+    private static func renderStandaloneLinkCard(
+        _ trimmed: String,
+        articleID: String,
+        linkCards: [String: LinkCardInfo]
+    ) -> String? {
         let range = NSRange(trimmed.startIndex..., in: trimmed)
         guard let match = standaloneLinkRegex.firstMatch(in: trimmed, range: range),
               match.range.length == range.length,
@@ -575,11 +613,29 @@ enum MarkdownHTMLRenderer {
               let host = URL(string: safeURL)?.host
         else { return nil }
 
+        let info = linkCards[rawURL] ?? linkCards[safeURL]
+        let displayTitle = (info?.title.isEmpty == false && (rawLabel == rawURL || rawLabel == "YouTube"))
+            ? info!.title
+            : rawLabel
         let displayHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let descHTML = (info?.description?.isEmpty == false)
+            ? "<span class=\"link-card-desc\">\(escapeHTML(info!.description!))</span>"
+            : ""
+        let thumbHTML: String
+        if let imageFile = info?.imageFile, !imageFile.isEmpty {
+            let src = "\(assetScheme)://\(articleID)/\(imageFile)"
+            thumbHTML = "<img class=\"link-card-thumb\" src=\"\(escapeHTML(src))\" alt=\"\" loading=\"lazy\">"
+        } else {
+            thumbHTML = ""
+        }
         return """
         <a class="link-card" href="\(escapeHTML(safeURL))">
-          <span class="link-card-title">\(escapeHTML(rawLabel))</span>
-          <span class="link-card-host">\(escapeHTML(displayHost))</span>
+          <span class="link-card-body">
+            <span class="link-card-title">\(escapeHTML(displayTitle))</span>
+            \(descHTML)
+            <span class="link-card-host">\(escapeHTML(displayHost))</span>
+          </span>
+          \(thumbHTML)
         </a>
         """
     }

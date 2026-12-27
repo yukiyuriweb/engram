@@ -141,10 +141,14 @@ struct ArticleWebView: NSViewRepresentable {
             context.coordinator.loadedArticleID = article.id
             context.coordinator.loadedBody = article.body
             context.coordinator.pendingScroll = initialScroll > 0.02 && initialScroll < 0.98 ? initialScroll : nil
+            let cardsURL = article.assetsURL.appendingPathComponent("cards.json")
+            let linkCards = (try? Data(contentsOf: cardsURL))
+                .flatMap { try? JSONDecoder().decode([String: LinkCardInfo].self, from: $0) } ?? [:]
             let html = MarkdownHTMLRenderer.renderDocument(
                 metadata: article.metadata,
                 markdown: article.body,
-                fontSize: fontSize
+                fontSize: fontSize,
+                linkCards: linkCards
             )
             webView.loadHTMLString(html, baseURL: nil)
             context.coordinator.loadedFontSize = fontSize

@@ -288,6 +288,15 @@ struct ArticleMetadata: Codable, Sendable, Equatable {
     var missing: [String]
 }
 
+/// Optional rich preview metadata for standalone link cards stored alongside an article in `assets/cards.json`.
+/// Keeping this separate preserves clean standard Markdown (`[Title](URL)`) in `index.md`.
+struct LinkCardInfo: Codable, Sendable, Equatable {
+    var url: String
+    var title: String
+    var description: String?
+    var imageFile: String?
+}
+
 struct SavedArticleBundle: Identifiable, Sendable, Equatable {
     var id: String { metadata.id }
     var metadata: ArticleMetadata

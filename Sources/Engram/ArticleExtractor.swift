@@ -53,7 +53,10 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
 
         let extracted = try await loadAndExtract(url: url)
         let downloaded = await Self.downloadAndRewriteImages(in: extracted.markdown, referer: url)
-        let titledMarkdown = await Self.resolveBareURLLinkTitles(in: downloaded.markdown)
+        let cardResult = await Self.resolveBareURLLinkCards(in: downloaded.markdown)
+        let titledMarkdown = cardResult.markdown
+        var allAssets = downloaded.assets
+        allAssets.append(contentsOf: cardResult.assets)
         let sourceCounts = extracted.sourceCounts
         let missing = await Task.detached(priority: .utility) {
             let mdCounts = MarkdownStructureInspector.inspect(titledMarkdown)
@@ -79,7 +82,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             conversion: status,
             missing: missing
         )
-        return (metadata, titledMarkdown, downloaded.assets)
+        return (metadata, titledMarkdown, allAssets)
     }
 
     /// Builds a minimal failed metadata record when fetching fails on initial save.
@@ -434,80 +437,194 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         finishLoad(with: .failure(error))
     }
 
-    // MARK: Bare URL Link Title Resolution
+    // MARK: Link Card Metadata Resolution
 
-    /// Replaces `[https://...](https://...)` links (such as Zenn link cards) with `[Page Title](https://...)`
-    /// by fetching `og:title` or `<title>`. Leaves the URL unchanged on failure or timeout.
-    private nonisolated static func resolveBareURLLinkTitles(in markdown: String) async -> String {
-        guard let regex = try? NSRegularExpression(pattern: #"\[(https?://[^\]]+)\]\((https?://[^)\s]+)\)"#) else {
-            return markdown
+    private struct LinkCardResolution: Sendable {
+        let markdown: String
+        let assets: [(fileName: String, data: Data)]
+    }
+
+    private struct FetchedCardMeta: Sendable {
+        let url: String
+        let title: String?
+        let description: String?
+        let imageURL: String?
+    }
+
+    /// Resolves titles, descriptions, and thumbnails for bare URL links and standalone Markdown links.
+    /// Rewrites `[https://...](https://...)` to `[Title](https://...)` and stores card previews in `assets/cards.json`.
+    private nonisolated static func resolveBareURLLinkCards(in markdown: String) async -> LinkCardResolution {
+        guard let regex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\((https?://[^)\s]+)\)"#) else {
+            return LinkCardResolution(markdown: markdown, assets: [])
         }
         let ns = markdown as NSString
         let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return markdown }
+        guard !matches.isEmpty else { return LinkCardResolution(markdown: markdown, assets: []) }
 
-        var bareURLs: [String] = []
+        let lineSet = Set(
+            markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        )
+
+        var targetURLs: [String] = []
+        var bareURLs = Set<String>()
         var seen = Set<String>()
         for match in matches {
+            let fullMatch = ns.substring(with: match.range)
             let label = ns.substring(with: match.range(at: 1)).replacingOccurrences(of: "\\_", with: "_")
             let target = ns.substring(with: match.range(at: 2))
-            if label == target, seen.insert(target).inserted {
-                bareURLs.append(target)
+            let isBare = label == target
+            let isStandalone = lineSet.contains(fullMatch)
+            if isBare { bareURLs.insert(target) }
+            if (isBare || isStandalone), seen.insert(target).inserted {
+                targetURLs.append(target)
             }
         }
-        guard !bareURLs.isEmpty else { return markdown }
+        guard !targetURLs.isEmpty else { return LinkCardResolution(markdown: markdown, assets: []) }
 
         let session = URLSession(configuration: .ephemeral)
         defer { session.finishTasksAndInvalidate() }
 
-        var titles: [String: String] = [:]
-        await withTaskGroup(of: (String, String?).self) { group in
-            for urlString in bareURLs.prefix(20) {
+        var fetchedMetas: [String: FetchedCardMeta] = [:]
+        var extraAssets: [(fileName: String, data: Data)] = []
+        var cardInfos: [String: LinkCardInfo] = [:]
+
+        await withTaskGroup(of: (FetchedCardMeta, (String, Data)?).self) { group in
+            for urlString in targetURLs.prefix(20) {
                 group.addTask {
-                    let title = await fetchPageTitle(urlString: urlString, session: session)
-                    return (urlString, title)
+                    let meta = await fetchCardMetadata(urlString: urlString, session: session)
+                    var imageAsset: (String, Data)?
+                    if let imgURL = meta.imageURL,
+                       let referer = URL(string: urlString),
+                       let (data, ext) = await fetchImage(urlString: imgURL, referer: referer, session: session) {
+                        let hash = URLNormalizer.deterministicID(for: urlString)
+                        imageAsset = ("card-\(hash).\(ext)", data)
+                    }
+                    return (meta, imageAsset)
                 }
             }
-            for await (urlString, title) in group {
-                if let title, !title.isEmpty {
-                    titles[urlString] = title
+            for await (meta, imageAsset) in group {
+                fetchedMetas[meta.url] = meta
+                var imageFile: String?
+                if let imageAsset {
+                    extraAssets.append(imageAsset)
+                    imageFile = imageAsset.0
+                }
+                if (meta.title != nil && !meta.title!.isEmpty) || meta.description != nil || imageFile != nil {
+                    cardInfos[meta.url] = LinkCardInfo(
+                        url: meta.url,
+                        title: meta.title ?? meta.url,
+                        description: meta.description,
+                        imageFile: imageFile
+                    )
                 }
             }
         }
-        guard !titles.isEmpty else { return markdown }
+
+        if !cardInfos.isEmpty, let jsonData = try? JSONEncoder().encode(cardInfos) {
+            extraAssets.append(("cards.json", jsonData))
+        }
 
         var output = markdown
         for match in matches.reversed() {
             let label = ns.substring(with: match.range(at: 1)).replacingOccurrences(of: "\\_", with: "_")
             let target = ns.substring(with: match.range(at: 2))
-            guard label == target, let title = titles[target], let swiftRange = Range(match.range, in: output) else {
-                continue
-            }
+            guard bareURLs.contains(target),
+                  label == target,
+                  let title = fetchedMetas[target]?.title,
+                  !title.isEmpty,
+                  let swiftRange = Range(match.range, in: output)
+            else { continue }
             let safeTitle = title
                 .replacingOccurrences(of: "[", with: "\\[")
                 .replacingOccurrences(of: "]", with: "\\]")
             output.replaceSubrange(swiftRange, with: "[\(safeTitle)](\(target))")
         }
-        return output
+        return LinkCardResolution(markdown: output, assets: extraAssets)
     }
 
-    private nonisolated static func fetchPageTitle(urlString: String, session: URLSession) async -> String? {
-        guard let url = URL(string: urlString) else { return nil }
-        var request = URLRequest(url: url, timeoutInterval: 5)
+    private nonisolated static func fetchCardMetadata(urlString: String, session: URLSession) async -> FetchedCardMeta {
+        // YouTube serves a generic `<title>YouTube</title>` before JS runs; use its public oEmbed endpoint instead.
+        if isYouTubeURL(urlString), let yt = await fetchYouTubeOEmbed(urlString: urlString, session: session) {
+            return yt
+        }
+        guard let url = URL(string: urlString) else {
+            return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
+        }
+        var request = URLRequest(url: url, timeoutInterval: 6)
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   http.mimeType?.lowercased().contains("html") == true
-            else { return nil }
-            let headData = data.prefix(64 * 1024)
-            guard let html = String(data: headData, encoding: .utf8) ?? String(data: headData, encoding: .isoLatin1) else {
-                return nil
+            else {
+                return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
             }
-            return extractTitle(from: html)
+            let headData = data.prefix(256 * 1024)
+            guard let html = String(data: headData, encoding: .utf8) ?? String(data: headData, encoding: .isoLatin1) else {
+                return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
+            }
+            let title = extractTitle(from: html)
+            let desc = extractMetaContent(in: html, names: ["og:description", "description", "twitter:description"])
+            let rawImg = extractMetaContent(in: html, names: ["og:image", "twitter:image"])
+            let resolvedImg = rawImg.flatMap { URL(string: $0, relativeTo: url)?.absoluteString }
+            return FetchedCardMeta(url: urlString, title: title, description: desc, imageURL: resolvedImg)
+        } catch {
+            return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
+        }
+    }
+
+    private nonisolated static func isYouTubeURL(_ urlString: String) -> Bool {
+        guard let host = URL(string: urlString)?.host?.lowercased() else { return false }
+        return host.contains("youtube.com") || host == "youtu.be"
+    }
+
+    private nonisolated static func fetchYouTubeOEmbed(urlString: String, session: URLSession) async -> FetchedCardMeta? {
+        guard var components = URLComponents(string: "https://www.youtube.com/oembed") else { return nil }
+        components.queryItems = [
+            URLQueryItem(name: "url", value: urlString),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        guard let endpoint = components.url else { return nil }
+        var request = URLRequest(url: endpoint, timeoutInterval: 6)
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { return nil }
+            let title = (json["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let author = (json["author_name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let thumb = (json["thumbnail_url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return FetchedCardMeta(
+                url: urlString,
+                title: (title?.isEmpty == false) ? title : nil,
+                description: (author?.isEmpty == false) ? author : nil,
+                imageURL: (thumb?.isEmpty == false) ? thumb : nil
+            )
         } catch {
             return nil
         }
+    }
+
+    nonisolated static func extractMetaContent(in html: String, names: [String]) -> String? {
+        for name in names {
+            let escaped = NSRegularExpression.escapedPattern(for: name)
+            let patterns = [
+                #"(?is)<meta[^>]+(?:property|name)=["']\#(escaped)["'][^>]+content=["']([^"']+)["']"#,
+                #"(?is)<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']\#(escaped)["']"#,
+            ]
+            for pattern in patterns {
+                guard let regex = try? NSRegularExpression(pattern: pattern),
+                      let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+                      let range = Range(match.range(at: 1), in: html)
+                else { continue }
+                let cleaned = decodeBasicHTMLEntities(String(html[range]))
+                    .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { return cleaned }
+            }
+        }
+        return nil
     }
 
     nonisolated static func extractTitle(from html: String) -> String? {

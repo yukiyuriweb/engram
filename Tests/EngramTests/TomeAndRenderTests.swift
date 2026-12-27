@@ -255,9 +255,21 @@ final class TomeAndRenderTests: XCTestCase {
             missing: []
         )
         let md = "[Example Article](https://zenn.dev/kobao/articles/64a72dc0167ca3)"
-        let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
+        let cardInfo = LinkCardInfo(
+            url: "https://zenn.dev/kobao/articles/64a72dc0167ca3",
+            title: "Example Article",
+            description: "Summary line",
+            imageFile: "card-abcd1234.png"
+        )
+        let html = MarkdownHTMLRenderer.renderDocument(
+            metadata: meta,
+            markdown: md,
+            linkCards: [cardInfo.url: cardInfo]
+        )
         XCTAssertTrue(html.contains("class=\"link-card\""))
         XCTAssertTrue(html.contains("Example Article"))
+        XCTAssertTrue(html.contains("Summary line"))
+        XCTAssertTrue(html.contains("engram-asset://card1234/card-abcd1234.png"))
         XCTAssertTrue(html.contains("zenn.dev"))
     }
 
