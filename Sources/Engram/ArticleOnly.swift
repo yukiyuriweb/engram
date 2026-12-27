@@ -68,11 +68,14 @@ enum ArticleOnly {
             const page = textOf(document.body).plain;
 
             // Cards of related articles are <article> too, but short. Several long ones make a list of posts.
-            const articles = pick("article, [role=article]").map((el) => ({ el, text: textOf(el) }))
+            const articles = pick("article, [role=article], .type-post, .hentry").map((el) => ({ el, text: textOf(el) }))
               .sort((a, b) => b.text.plain - a.text.plain);
             const [first, second] = articles;
             if (second && isProse(second.text) && second.text.plain * 3 > first.text.plain) return null;
             if (first && isProse(first.text) && first.text.plain * 3 >= page) return first.el;
+            if (first && first.el.matches(".type-post, .hentry") && articles.length === 1 && first.el.querySelector(".entry-content, .post-content")) {
+              return first.el;
+            }
 
             for (const selector of [BODIES, "main, [role=main]"]) {
               const found = pick(selector);
