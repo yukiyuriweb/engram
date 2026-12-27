@@ -141,6 +141,12 @@ final class ConversionTests: XCTestCase {
         XCTAssertTrue(missing.contains("image_download: 1"))
     }
 
+    func testUnmatchedDollarInLongLineDoesNotHang() {
+        let longLine = String(repeating: "a", count: 5000) + " $price " + String(repeating: "b", count: 5000)
+        let counts = MarkdownStructureInspector.inspect(longLine)
+        XCTAssertEqual(counts.math, 0)
+    }
+
     func testRefetchDoesNotOverwriteWithWorseResult() throws {
         let now = Date()
         let okMeta = ArticleMetadata(

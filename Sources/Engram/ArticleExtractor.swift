@@ -53,12 +53,15 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
 
         let extracted = try await loadAndExtract(url: url)
         let downloaded = await Self.downloadAndRewriteImages(in: extracted.markdown, referer: url)
-        let mdCounts = MarkdownStructureInspector.inspect(downloaded.markdown)
-        let missing = StructureCounts.compare(
-            source: extracted.sourceCounts,
-            markdown: mdCounts,
-            failedImageCount: downloaded.failedCount
-        )
+        let sourceCounts = extracted.sourceCounts
+        let missing = await Task.detached(priority: .utility) {
+            let mdCounts = MarkdownStructureInspector.inspect(downloaded.markdown)
+            return StructureCounts.compare(
+                source: sourceCounts,
+                markdown: mdCounts,
+                failedImageCount: downloaded.failedCount
+            )
+        }.value
         let status: ConversionStatus = missing.isEmpty ? .ok : .partial
 
         let host = URL(string: extracted.url)?.host ?? url.host

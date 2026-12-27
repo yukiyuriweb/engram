@@ -203,10 +203,11 @@ enum MarkdownStructureInspector {
         }
     }
 
+    /// Linear-time scanner for `$$...$$` and inline `$...$` math expressions.
+    /// Avoids regex backtracking on long paragraphs with unmatched `$` characters.
     private static func countMathExpressions(in line: String) -> Int {
         var count = 0
         var s = line
-        // Block math $$...$$
         if s == "$$" {
             return 0
         }
@@ -219,20 +220,57 @@ enum MarkdownStructureInspector {
                 break
             }
         }
-        // Inline math $...$ (non-greedy, ignoring escaped \$ and currency like $10)
-        let pattern = #"(?<!\\)\$(?!\s)(?:\\.|[^$\n])+?(?<!\s)\$"#
-        if let regex = try? NSRegularExpression(pattern: pattern) {
-            let range = NSRange(s.startIndex..., in: s)
-            for match in regex.matches(in: s, range: range) {
-                if let r = Range(match.range, in: s) {
-                    let inner = s[r].dropFirst().dropLast()
-                    // Ignore obvious plain currency ranges like "$5 to $10"
-                    if inner.first?.isNumber == true && inner.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }) {
+
+        // Scan inline `$...$` in O(n) time without regex.
+        var i = s.startIndex
+        let end = s.endIndex
+        while i < end {
+            if s[i] == "\\" {
+                let next = s.index(after: i)
+                i = next < end ? s.index(after: next) : end
+                continue
+            }
+            if s[i] == "$" {
+                let contentStart = s.index(after: i)
+                guard contentStart < end, !s[contentStart].isWhitespace else {
+                    i = contentStart
+                    continue
+                }
+                var j = contentStart
+                var foundClose: String.Index?
+                while j < end {
+                    let ch = s[j]
+                    if ch == "\\" {
+                        let next = s.index(after: j)
+                        j = next < end ? s.index(after: next) : end
                         continue
                     }
-                    count += 1
+                    if ch == "\n" {
+                        break
+                    }
+                    if ch == "$" {
+                        let prev = s.index(before: j)
+                        if !s[prev].isWhitespace {
+                            foundClose = j
+                        }
+                        break
+                    }
+                    j = s.index(after: j)
                 }
+                if let close = foundClose {
+                    let inner = s[contentStart..<close]
+                    let isPlainCurrency = inner.first?.isNumber == true
+                        && inner.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," })
+                    if !isPlainCurrency {
+                        count += 1
+                    }
+                    i = s.index(after: close)
+                    continue
+                }
+                i = contentStart
+                continue
             }
+            i = s.index(after: i)
         }
         return count
     }
