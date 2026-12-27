@@ -152,6 +152,32 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertTrue(html.contains("https://x.com/user/status/1234567890"))
     }
 
+    func testMarkdownHTMLRendererNormalizesAndWrapsMathForKatex() {
+        let meta = ArticleMetadata(
+            id: "math1234",
+            title: "Math Test",
+            url: "https://example.com/math",
+            author: [],
+            site: "Qiita",
+            published: nil,
+            saved: Date(),
+            conversion: .ok,
+            missing: []
+        )
+        let md = #"""
+        Inline $(\\Omega, \\tau\_0)$ formula.
+
+        $$\\mathbf{z}(t) \equiv \begin{bmatrix} v\_f(t) \\ v\_s(t) \end{bmatrix} \in \mathbb{R}^2$$
+        """#
+        let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
+        XCTAssertTrue(html.contains("engram-katex://bundle/katex.min.js"))
+        XCTAssertTrue(html.contains("engram-katex://bundle/katex.min.css"))
+        XCTAssertTrue(html.contains("engram-math-inline"))
+        XCTAssertTrue(html.contains("engram-math-display"))
+        XCTAssertTrue(html.contains("\\Omega"))
+        XCTAssertTrue(html.contains("\\tau_0"))
+    }
+
     @MainActor
     func testReadingStatePersistence() {
         let stateFile = tempRoot.appendingPathComponent("state.json")

@@ -54,6 +54,48 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
+/// Serves bundled KaTeX assets (`katex.min.js`, `katex.min.css`, `fonts/*.woff2`) via `engram-katex://`.
+final class BundledKatexSchemeHandler: NSObject, WKURLSchemeHandler {
+    private let baseURL: URL?
+
+    override init() {
+        self.baseURL = Bundle.main.resourceURL?.appendingPathComponent("katex", isDirectory: true)
+        super.init()
+    }
+
+    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
+        guard let url = urlSchemeTask.request.url, let base = baseURL else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let relPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !relPath.isEmpty, !relPath.contains("..") else {
+            urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+            return
+        }
+        let fileURL = base.appendingPathComponent(relPath).standardizedFileURL
+        guard fileURL.path.hasPrefix(base.standardizedFileURL.path + "/"),
+              let data = try? Data(contentsOf: fileURL)
+        else {
+            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let mime: String
+        switch fileURL.pathExtension.lowercased() {
+        case "js": mime = "text/javascript"
+        case "css": mime = "text/css"
+        case "woff2": mime = "font/woff2"
+        default: mime = "application/octet-stream"
+        }
+        let response = URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil)
+        urlSchemeTask.didReceive(response)
+        urlSchemeTask.didReceive(data)
+        urlSchemeTask.didFinish()
+    }
+
+    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {}
+}
+
 struct ArticleWebView: NSViewRepresentable {
     let article: SavedArticleBundle
     let fontSize: Double
@@ -66,13 +108,16 @@ struct ArticleWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let handler = ArticleAssetSchemeHandler()
+        let katexHandler = BundledKatexSchemeHandler()
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(handler, forURLScheme: MarkdownHTMLRenderer.assetScheme)
+        config.setURLSchemeHandler(katexHandler, forURLScheme: MarkdownHTMLRenderer.katexScheme)
         config.userContentController.add(context.coordinator, name: "scroll")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         context.coordinator.schemeHandler = handler
+        context.coordinator.katexHandler = katexHandler
         return webView
     }
 
@@ -99,6 +144,7 @@ struct ArticleWebView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var schemeHandler: ArticleAssetSchemeHandler?
+        var katexHandler: BundledKatexSchemeHandler?
         var loadedArticleID: String?
         var loadedBody: String?
         var loadedFontSize: Double?

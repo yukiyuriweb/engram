@@ -5,6 +5,7 @@ import Foundation
 /// Only YouTube and X/Twitter standalone URLs are upgraded to safe embeds.
 enum MarkdownHTMLRenderer {
     static let assetScheme = "engram-asset"
+    static let katexScheme = "engram-katex"
 
     private static let youtubeRegex = try! NSRegularExpression(
         pattern: #"^https?://(?:(?:www\.)?youtube\.com/watch\?[^\s]*v=([A-Za-z0-9_-]{6,})|youtu\.be/([A-Za-z0-9_-]{6,}))(?:[^\s]*)$"#,
@@ -32,8 +33,10 @@ enum MarkdownHTMLRenderer {
         <head>
         <meta charset="utf-8">
         <meta name="color-scheme" content="light dark">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline'; script-src 'unsafe-inline' https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
         <title>\(titleHTML)</title>
+        <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
+        <script src="\(katexScheme)://bundle/katex.min.js"></script>
         <style>
         :root {
           --font-size: \(clampedFont)px;
@@ -208,6 +211,13 @@ enum MarkdownHTMLRenderer {
           margin-top: 8px;
           font-size: 0.85em;
         }
+        .engram-math-display {
+          display: block;
+          overflow-x: auto;
+          padding: 8px 0;
+          margin: 1.2em 0;
+          text-align: center;
+        }
         </style>
         </head>
         <body>
@@ -246,6 +256,24 @@ enum MarkdownHTMLRenderer {
             window.scrollTo(0, y);
             deepest = pos;
           };
+          if (typeof window.katex !== "undefined") {
+            for (const el of document.querySelectorAll(".engram-math-display")) {
+              const tex = el.getAttribute("data-tex") || "";
+              try {
+                window.katex.render(tex, el, { displayMode: true, throwOnError: false });
+              } catch {
+                el.textContent = tex;
+              }
+            }
+            for (const el of document.querySelectorAll(".engram-math-inline")) {
+              const tex = el.getAttribute("data-tex") || "";
+              try {
+                window.katex.render(tex, el, { displayMode: false, throwOnError: false });
+              } catch {
+                el.textContent = tex;
+              }
+            }
+          }
         })();
         </script>
         </body>
@@ -289,6 +317,32 @@ enum MarkdownHTMLRenderer {
             if trimmed == "---" || trimmed == "***" || trimmed == "___" {
                 html.append("<hr>")
                 i += 1
+                continue
+            }
+
+            // Display math block: $$...$$ (single-line or multi-line)
+            if trimmed.hasPrefix("$$") {
+                if trimmed.count >= 4, trimmed.hasSuffix("$$") {
+                    let inner = String(trimmed.dropFirst(2).dropLast(2))
+                    let tex = normalizeTex(inner)
+                    html.append("<div class=\"engram-math-display\" data-tex=\"\(escapeHTML(tex))\">$$\(escapeHTML(tex))$$</div>")
+                    i += 1
+                    continue
+                }
+                var mathLines: [String] = [String(trimmed.dropFirst(2))]
+                i += 1
+                while i < lines.count {
+                    let mt = lines[i].trimmingCharacters(in: .whitespaces)
+                    if let endRange = mt.range(of: "$$") {
+                        mathLines.append(String(mt[..<endRange.lowerBound]))
+                        i += 1
+                        break
+                    }
+                    mathLines.append(lines[i])
+                    i += 1
+                }
+                let tex = normalizeTex(mathLines.joined(separator: "\n"))
+                html.append("<div class=\"engram-math-display\" data-tex=\"\(escapeHTML(tex))\">$$\(escapeHTML(tex))$$</div>")
                 continue
             }
 
@@ -455,6 +509,10 @@ enum MarkdownHTMLRenderer {
             return token
         }
 
+        // Inline math: $...$ (linear scan to avoid regex backtracking, protected before emphasis parsing).
+        var mathPlaceholders: [String] = []
+        result = extractInlineMath(in: result, into: &mathPlaceholders)
+
         // Images: ![alt](src)
         result = replaceRegex(in: result, pattern: #"!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)"#) { groups in
             let alt = groups[1]
@@ -477,10 +535,90 @@ enum MarkdownHTMLRenderer {
         result = replaceRegex(in: result, pattern: #"~~(.+?)~~"#) { "<del>\($0[1])</del>" }
         result = replaceRegex(in: result, pattern: #"(?<!\*)\*([^*]+)\*(?!\*)"#) { "<em>\($0[1])</em>" }
 
+        for (index, mathHTML) in mathPlaceholders.enumerated() {
+            result = result.replacingOccurrences(of: "\u{0000}MATH\(index)\u{0000}", with: mathHTML)
+        }
         for (index, codeHTML) in codePlaceholders.enumerated() {
             result = result.replacingOccurrences(of: "\u{0000}CODE\(index)\u{0000}", with: codeHTML)
         }
         return result
+    }
+
+    /// Normalizes double-escaped TeX produced by Defuddle/Turndown (e.g. `\\Omega`, `\_`, `\[`, `\]`).
+    static func normalizeTex(_ raw: String) -> String {
+        var s = raw
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Convert Markdown-escaped punctuation inside math back to raw TeX.
+        s = s.replacingOccurrences(of: "\\_", with: "_")
+        s = s.replacingOccurrences(of: "\\[", with: "[")
+        s = s.replacingOccurrences(of: "\\]", with: "]")
+        s = s.replacingOccurrences(of: "\\{", with: "{")
+        s = s.replacingOccurrences(of: "\\}", with: "}")
+        // Convert double-escaped TeX commands (`\\omega` -> `\omega`) while keeping matrix row breaks (`\\ ` / `\\\n`).
+        s = replaceRegex(in: s, pattern: #"\\\\([A-Za-z])"#) { "\\\($0[1])" }
+        s = s.replacingOccurrences(of: "\\\\ ", with: "\\ ")
+        return s
+    }
+
+    private static func extractInlineMath(in input: String, into placeholders: inout [String]) -> String {
+        var output = ""
+        output.reserveCapacity(input.count)
+        var i = input.startIndex
+        let end = input.endIndex
+
+        while i < end {
+            if input[i] == "$" {
+                let contentStart = input.index(after: i)
+                guard contentStart < end, !input[contentStart].isWhitespace, input[contentStart] != "$" else {
+                    output.append("$")
+                    i = contentStart
+                    continue
+                }
+                var j = contentStart
+                var foundClose: String.Index?
+                while j < end {
+                    let ch = input[j]
+                    if ch == "\\" {
+                        let next = input.index(after: j)
+                        j = next < end ? input.index(after: next) : end
+                        continue
+                    }
+                    if ch == "$" {
+                        let prev = input.index(before: j)
+                        if !input[prev].isWhitespace {
+                            foundClose = j
+                        }
+                        break
+                    }
+                    j = input.index(after: j)
+                }
+                if let close = foundClose {
+                    let escapedInner = String(input[contentStart..<close])
+                    let rawInner = escapedInner
+                        .replacingOccurrences(of: "&lt;", with: "<")
+                        .replacingOccurrences(of: "&gt;", with: ">")
+                        .replacingOccurrences(of: "&amp;", with: "&")
+                        .replacingOccurrences(of: "&quot;", with: "\"")
+                    let isPlainCurrency = rawInner.first?.isNumber == true
+                        && rawInner.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," })
+                    if !isPlainCurrency {
+                        let normalized = normalizeTex(rawInner)
+                        let attr = escapeHTML(normalized)
+                        let token = "\u{0000}MATH\(placeholders.count)\u{0000}"
+                        placeholders.append("<span class=\"engram-math-inline\" data-tex=\"\(attr)\">$\(attr)$</span>")
+                        output.append(token)
+                        i = input.index(after: close)
+                        continue
+                    }
+                }
+            }
+            output.append(input[i])
+            i = input.index(after: i)
+        }
+        return output
     }
 
     private static func resolveImageURL(_ raw: String) -> String {
