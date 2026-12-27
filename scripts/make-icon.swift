@@ -26,15 +26,15 @@ NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 let rect = NSRect(x: 64, y: 64, width: 896, height: 896)
 let bg = NSBezierPath(roundedRect: rect, xRadius: 200, yRadius: 200)
 let gradient = NSGradient(
-    starting: NSColor(calibratedRed: 0.94, green: 0.96, blue: 0.99, alpha: 1),
-    ending: NSColor(calibratedRed: 0.78, green: 0.87, blue: 0.96, alpha: 1)
+    starting: NSColor(calibratedRed: 0.62, green: 0.16, blue: 0.23, alpha: 1),
+    ending: NSColor(calibratedRed: 0.43, green: 0.10, blue: 0.15, alpha: 1)
 )!
 gradient.draw(in: bg, angle: -90)
 
 // Minimal open-book / bookmark glyph evoking durable saved articles
-let pageColor = NSColor(calibratedWhite: 1.0, alpha: 0.98)
+let pageColor = NSColor(calibratedWhite: 0.99, alpha: 0.98)
 let shadow = NSShadow()
-shadow.shadowColor = NSColor(calibratedRed: 0.20, green: 0.32, blue: 0.48, alpha: 0.16)
+shadow.shadowColor = NSColor(calibratedRed: 0.25, green: 0.04, blue: 0.07, alpha: 0.30)
 shadow.shadowOffset = NSSize(width: 0, height: -10)
 shadow.shadowBlurRadius = 24
 NSGraphicsContext.saveGraphicsState()
@@ -48,7 +48,7 @@ rightPage.fill()
 NSGraphicsContext.restoreGraphicsState()
 
 // Accent lines on pages
-let lineColor = NSColor(calibratedRed: 0.30, green: 0.46, blue: 0.64, alpha: 0.24)
+let lineColor = NSColor(calibratedRed: 0.55, green: 0.16, blue: 0.22, alpha: 0.24)
 lineColor.setFill()
 for y in [650, 585, 520, 455, 390] {
     NSBezierPath(roundedRect: NSRect(x: 288, y: y, width: 164, height: 18), xRadius: 9, yRadius: 9).fill()
