@@ -5,6 +5,8 @@ struct ContentView: View {
     @ObservedObject var store: EngramStore
     @State private var showingAddURLSheet = false
     @State private var urlInput = ""
+    @State private var showingBatchImportSheet = false
+    @State private var showingCalendarImportSheet = false
     @State private var showingNewTomeSheet = false
     @State private var newTomeName = ""
     @State private var renamingTome: Tome?
@@ -35,6 +37,18 @@ struct ContentView: View {
                 .disabled(store.isWorking)
             }
             ToolbarItem(placement: .automatic) {
+                Menu {
+                    Button(String(localized: "Add Multiple URLs…")) {
+                        showingBatchImportSheet = true
+                    }
+                    Button(String(localized: "Import Advent Calendar…")) {
+                        showingCalendarImportSheet = true
+                    }
+                } label: {
+                    Label(String(localized: "Import"), systemImage: "square.and.arrow.down")
+                }
+            }
+            ToolbarItem(placement: .automatic) {
                 Button {
                     store.reload()
                 } label: {
@@ -46,6 +60,12 @@ struct ContentView: View {
             AddURLSheet(urlInput: $urlInput) { url in
                 store.saveURL(url, addToTome: store.selectedTome)
             }
+        }
+        .sheet(isPresented: $showingBatchImportSheet) {
+            BatchURLImportSheet(store: store)
+        }
+        .sheet(isPresented: $showingCalendarImportSheet) {
+            AdventCalendarImportSheet(store: store)
         }
         .sheet(isPresented: $showingNewTomeSheet) {
             TextPromptSheet(
@@ -93,7 +113,29 @@ struct ContentView: View {
             Text(String(localized: "The article folder and its saved images will be moved to the Trash."))
         }
         .safeAreaInset(edge: .bottom) {
-            if let message = store.statusMessage {
+            if let prog = store.importProgress {
+                HStack(spacing: 10) {
+                    if prog.isRunning {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Text(String(localized: "Importing \(prog.completed) / \(prog.total) into “\(prog.targetTitle)”"))
+                        .font(.callout)
+                    Text("+\(prog.added) · dup \(prog.duplicates) · inv \(prog.invalid) · fail \(prog.failed)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if prog.isPaused {
+                        Button(String(localized: "Resume")) { store.resumeImport() }
+                    } else {
+                        Button(String(localized: "Pause")) { store.pauseImport() }
+                    }
+                    Button(String(localized: "Cancel")) { store.cancelImport() }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(.bar)
+            } else if let message = store.statusMessage {
                 HStack(spacing: 8) {
                     if store.isWorking {
                         ProgressView()
@@ -612,5 +654,144 @@ private struct AddURLSheet: View {
         guard URLNormalizer.normalize(urlInput) != nil else { return }
         onSave(urlInput)
         dismiss()
+    }
+}
+
+private struct BatchURLImportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store: EngramStore
+    @State private var text = ""
+    @State private var selectedTomeID: String = TomeStore.readLaterID
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(String(localized: "Add Multiple URLs"))
+                .font(.headline)
+            Text(String(localized: "Paste one or more lines containing http or https URLs. Articles are fetched one at a time."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            TextEditor(text: $text)
+                .font(.system(.body, design: .monospaced))
+                .frame(width: 480, height: 200)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.25)))
+
+            Picker(String(localized: "Save to"), selection: $selectedTomeID) {
+                ForEach(store.tomes) { tome in
+                    Text(tome.isReadLater ? String(localized: "Read Later") : tome.title).tag(tome.id)
+                }
+            }
+            .frame(width: 300)
+
+            HStack {
+                Spacer()
+                Button(String(localized: "Cancel"), role: .cancel) { dismiss() }
+                Button(String(localized: "Import")) {
+                    let extracted = URLNormalizer.extractURLs(from: text)
+                    let target = store.tomes.first { $0.id == selectedTomeID }
+                    store.startBatchImport(urls: extracted.urls, targetTome: target, invalidCount: extracted.invalidCount)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(20)
+        .onAppear {
+            if let active = store.selectedTome {
+                selectedTomeID = active.id
+            } else if let rl = store.readLaterTome {
+                selectedTomeID = rl.id
+            }
+        }
+    }
+}
+
+private struct AdventCalendarImportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store: EngramStore
+    @State private var calendarURL = ""
+    @State private var isLoading = false
+    @State private var errorMessage: String?
+    @State private var parsed: ParsedCalendar?
+    @State private var entries: [CalendarEntry] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(String(localized: "Import Advent Calendar"))
+                .font(.headline)
+            Text(String(localized: "Supports Adventar and Qiita Advent Calendar URLs."))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+
+            HStack {
+                TextField("https://qiita.com/advent-calendar/2026/…", text: $calendarURL)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(loadCalendar)
+                Button(String(localized: "Load"), action: loadCalendar)
+                    .disabled(isLoading || URLNormalizer.normalize(calendarURL) == nil)
+            }
+
+            if isLoading {
+                ProgressView()
+                    .controlSize(.small)
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+            }
+
+            if let parsed {
+                Text("\(parsed.title) — \(entries.filter(\.isIncluded).count) selected (\(parsed.skippedCount) skipped)")
+                    .font(.subheadline.weight(.semibold))
+                List($entries) { $entry in
+                    Toggle(isOn: $entry.isIncluded) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text("S\(entry.series) D\(entry.day)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                            Text(entry.title)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .frame(width: 520, height: 240)
+            }
+
+            HStack {
+                Spacer()
+                Button(String(localized: "Cancel"), role: .cancel) { dismiss() }
+                if let parsed {
+                    Button(String(localized: "Start Import")) {
+                        store.startCalendarImport(calendar: parsed, selectedEntries: entries.filter(\.isIncluded))
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(entries.filter(\.isIncluded).isEmpty)
+                }
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 520)
+    }
+
+    private func loadCalendar() {
+        isLoading = true
+        errorMessage = nil
+        parsed = nil
+        entries = []
+        let raw = calendarURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            defer { isLoading = false }
+            do {
+                let cal = try await AdventCalendarParser.fetch(url: raw)
+                parsed = cal
+                entries = cal.entries
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 }

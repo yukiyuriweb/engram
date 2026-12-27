@@ -67,3 +67,22 @@
 "Filter Tomes…" = "Tome を絞り込む…";
 "New Tome name…" = "新しい Tome 名…";
 "Create & Add" = "作成して追加";
+
+/* Phase 3: Batch Import and Advent Calendar */
+"Import" = "取り込み";
+"Add Multiple URLs…" = "URL をまとめて追加…";
+"Add Multiple URLs" = "URL をまとめて追加";
+"Paste one or more lines containing http or https URLs. Articles are fetched one at a time." = "http または https の URL を含む行を貼り付けてください。1 件ずつ間を空けて読み込みます。";
+"Save to" = "保存先";
+"Import Advent Calendar…" = "アドベントカレンダーを取り込む…";
+"Import Advent Calendar" = "アドベントカレンダーを取り込む";
+"Supports Adventar and Qiita Advent Calendar URLs." = "Adventar と Qiita のアドベントカレンダー URL に対応しています。";
+"Load" = "読み込む";
+"Start Import" = "取り込み開始";
+"Pause" = "一時停止";
+"Resume" = "再開";
+"Importing %lld / %lld into “%@”" = "「%3$@」に取り込み中 %1$lld / %2$lld";
+"Import finished: added %lld, duplicates %lld, invalid %lld, failed %lld." = "取り込み完了: 追加 %1$lld 件・重複 %2$lld 件・無効 %3$lld 件・失敗 %4$lld 件";
+"This site is not supported yet. Supported sites: Adventar and Qiita. You can paste the article URLs directly using Add Multiple URLs…" = "このサイトはまだ未対応です（対応: Adventar / Qiita）。「URL をまとめて追加…」から記事 URL を直接貼り付けてください。";
+"Invalid calendar URL." = "無効なカレンダー URL です。";
+"Couldn’t find calendar entries on that page." = "ページからカレンダーの記事一覧を見つけられませんでした。";

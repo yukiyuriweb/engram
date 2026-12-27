@@ -6,6 +6,19 @@ enum SidebarSelection: Hashable {
     case tome(String)
 }
 
+struct BatchImportProgress: Sendable {
+    var targetTitle: String
+    var total: Int
+    var completed: Int = 0
+    var added: Int = 0
+    var duplicates: Int = 0
+    var invalid: Int = 0
+    var failed: Int = 0
+    var currentURL: String = ""
+    var isRunning: Bool = true
+    var isPaused: Bool = false
+}
+
 /// App state for Engram: manages immutable article bundles, Tome files, and separate reading state.
 @MainActor
 final class EngramStore: ObservableObject {
@@ -17,10 +30,14 @@ final class EngramStore: ObservableObject {
     @Published var statusMessage: String?
     @Published var showRawMarkdown = false
     @Published var fontSize: Double
+    @Published private(set) var importProgress: BatchImportProgress?
 
     let rootURL: URL
     let readingState: ReadingStateStore
     private let extractor = ArticleExtractor()
+    private var importTask: Task<Void, Never>?
+    private var importQueue: [String] = []
+    private var importTargetTome: Tome?
 
     init(
         rootURL: URL = ArticleBundleStore.defaultRoot,
@@ -280,6 +297,169 @@ final class EngramStore: ObservableObject {
 
     func saveNow() {
         readingState.saveNow()
+    }
+
+    // MARK: Batch Import (paced, resumable)
+
+    func startBatchImport(urls rawURLs: [String], targetTome: Tome?, invalidCount: Int = 0) {
+        cancelImport()
+
+        var existingInTome = Set<String>()
+        if let targetTome {
+            existingInTome = Set(targetTome.entries.compactMap(\.articleID))
+        }
+        var seenNorm = Set<String>()
+        var queue: [String] = []
+        var duplicates = 0
+        var invalid = invalidCount
+
+        for raw in rawURLs {
+            guard let norm = URLNormalizer.normalize(raw) else {
+                invalid += 1
+                continue
+            }
+            if !seenNorm.insert(norm).inserted {
+                duplicates += 1
+                continue
+            }
+            let id = URLNormalizer.deterministicID(for: norm)
+            if targetTome != nil && existingInTome.contains(id) {
+                duplicates += 1
+                continue
+            }
+            if targetTome == nil && articles.contains(where: { $0.id == id }) {
+                duplicates += 1
+                continue
+            }
+            queue.append(raw)
+        }
+
+        importTargetTome = targetTome
+        importQueue = queue
+        importProgress = BatchImportProgress(
+            targetTitle: targetTome?.title ?? String(localized: "All Articles"),
+            total: queue.count,
+            duplicates: duplicates,
+            invalid: invalid,
+            isRunning: !queue.isEmpty,
+            isPaused: false
+        )
+
+        if queue.isEmpty {
+            if let p = importProgress {
+                statusMessage = String(localized: "Import finished: added \(p.added), duplicates \(p.duplicates), invalid \(p.invalid), failed \(p.failed).")
+            }
+            importProgress = nil
+            return
+        }
+
+        runImportQueue()
+    }
+
+    func startCalendarImport(calendar: ParsedCalendar, selectedEntries: [CalendarEntry]) {
+        // Reuse an existing Tome with the same title so re-importing only adds new entries.
+        let target: Tome?
+        if let existing = tomes.first(where: { !$0.isReadLater && $0.title == calendar.title }) {
+            target = existing
+        } else {
+            target = createTome(title: calendar.title)
+        }
+        if let target {
+            sidebarSelection = .tome(target.id)
+        }
+        let urls = selectedEntries.map(\.url)
+        startBatchImport(urls: urls, targetTome: target, invalidCount: 0)
+    }
+
+    func pauseImport() {
+        importTask?.cancel()
+        importTask = nil
+        importProgress?.isPaused = true
+        importProgress?.isRunning = false
+    }
+
+    func resumeImport() {
+        guard importProgress?.isPaused == true, !importQueue.isEmpty else { return }
+        importProgress?.isPaused = false
+        importProgress?.isRunning = true
+        runImportQueue()
+    }
+
+    func cancelImport() {
+        importTask?.cancel()
+        importTask = nil
+        importQueue = []
+        importTargetTome = nil
+        importProgress = nil
+    }
+
+    private func runImportQueue() {
+        importTask?.cancel()
+        importTask = Task { [weak self] in
+            guard let self else { return }
+            while !self.importQueue.isEmpty {
+                if Task.isCancelled { return }
+                let nextURL = self.importQueue.removeFirst()
+                self.importProgress?.currentURL = nextURL
+
+                guard let norm = URLNormalizer.normalize(nextURL) else {
+                    self.importProgress?.invalid += 1
+                    self.importProgress?.completed += 1
+                    continue
+                }
+                let id = URLNormalizer.deterministicID(for: norm)
+
+                // If the article bundle already exists on disk, link it into the target Tome without re-fetching.
+                if let existingBundle = self.articles.first(where: { $0.id == id }) {
+                    if let target = self.importTargetTome {
+                        self.add(article: existingBundle, to: target)
+                    }
+                    self.importProgress?.duplicates += 1
+                    self.importProgress?.completed += 1
+                    continue
+                }
+
+                do {
+                    let result = try await self.extractor.fetchAndConvert(url: nextURL)
+                    let bundle = try await Task.detached(priority: .utility) {
+                        try ArticleBundleStore.save(
+                            metadata: result.metadata,
+                            body: result.body,
+                            assets: result.assets,
+                            root: self.rootURL
+                        )
+                    }.value
+                    self.upsert(bundle)
+                    if let target = self.importTargetTome {
+                        self.add(article: bundle, to: target)
+                    }
+                    self.importProgress?.added += 1
+                } catch {
+                    let (failedMeta, emptyBody) = ArticleExtractor.makeFailedRecord(url: nextURL, error: error)
+                    if let bundle = try? await Task.detached(priority: .utility, operation: {
+                        try ArticleBundleStore.save(metadata: failedMeta, body: emptyBody, root: self.rootURL)
+                    }).value {
+                        self.upsert(bundle)
+                        if let target = self.importTargetTome {
+                            self.add(article: bundle, to: target)
+                        }
+                    }
+                    self.importProgress?.failed += 1
+                }
+                self.importProgress?.completed += 1
+
+                if !self.importQueue.isEmpty {
+                    try? await Task.sleep(for: .milliseconds(1500))
+                }
+            }
+
+            if let p = self.importProgress {
+                self.statusMessage = String(localized: "Import finished: added \(p.added), duplicates \(p.duplicates), invalid \(p.invalid), failed \(p.failed).")
+            }
+            self.importProgress = nil
+            self.importTargetTome = nil
+            self.importTask = nil
+        }
     }
 
     private func replaceTome(_ updated: Tome) {
