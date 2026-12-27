@@ -53,9 +53,10 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
 
         let extracted = try await loadAndExtract(url: url)
         let downloaded = await Self.downloadAndRewriteImages(in: extracted.markdown, referer: url)
+        let titledMarkdown = await Self.resolveBareURLLinkTitles(in: downloaded.markdown)
         let sourceCounts = extracted.sourceCounts
         let missing = await Task.detached(priority: .utility) {
-            let mdCounts = MarkdownStructureInspector.inspect(downloaded.markdown)
+            let mdCounts = MarkdownStructureInspector.inspect(titledMarkdown)
             return StructureCounts.compare(
                 source: sourceCounts,
                 markdown: mdCounts,
@@ -78,7 +79,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             conversion: status,
             missing: missing
         )
-        return (metadata, downloaded.markdown, downloaded.assets)
+        return (metadata, titledMarkdown, downloaded.assets)
     }
 
     /// Builds a minimal failed metadata record when fetching fails on initial save.
@@ -431,6 +432,111 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         guard webView === hiddenWebView else { return }
         finishLoad(with: .failure(error))
+    }
+
+    // MARK: Bare URL Link Title Resolution
+
+    /// Replaces `[https://...](https://...)` links (such as Zenn link cards) with `[Page Title](https://...)`
+    /// by fetching `og:title` or `<title>`. Leaves the URL unchanged on failure or timeout.
+    private nonisolated static func resolveBareURLLinkTitles(in markdown: String) async -> String {
+        guard let regex = try? NSRegularExpression(pattern: #"\[(https?://[^\]]+)\]\((https?://[^)\s]+)\)"#) else {
+            return markdown
+        }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return markdown }
+
+        var bareURLs: [String] = []
+        var seen = Set<String>()
+        for match in matches {
+            let label = ns.substring(with: match.range(at: 1)).replacingOccurrences(of: "\\_", with: "_")
+            let target = ns.substring(with: match.range(at: 2))
+            if label == target, seen.insert(target).inserted {
+                bareURLs.append(target)
+            }
+        }
+        guard !bareURLs.isEmpty else { return markdown }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+
+        var titles: [String: String] = [:]
+        await withTaskGroup(of: (String, String?).self) { group in
+            for urlString in bareURLs.prefix(20) {
+                group.addTask {
+                    let title = await fetchPageTitle(urlString: urlString, session: session)
+                    return (urlString, title)
+                }
+            }
+            for await (urlString, title) in group {
+                if let title, !title.isEmpty {
+                    titles[urlString] = title
+                }
+            }
+        }
+        guard !titles.isEmpty else { return markdown }
+
+        var output = markdown
+        for match in matches.reversed() {
+            let label = ns.substring(with: match.range(at: 1)).replacingOccurrences(of: "\\_", with: "_")
+            let target = ns.substring(with: match.range(at: 2))
+            guard label == target, let title = titles[target], let swiftRange = Range(match.range, in: output) else {
+                continue
+            }
+            let safeTitle = title
+                .replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
+            output.replaceSubrange(swiftRange, with: "[\(safeTitle)](\(target))")
+        }
+        return output
+    }
+
+    private nonisolated static func fetchPageTitle(urlString: String, session: URLSession) async -> String? {
+        guard let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  http.mimeType?.lowercased().contains("html") == true
+            else { return nil }
+            let headData = data.prefix(64 * 1024)
+            guard let html = String(data: headData, encoding: .utf8) ?? String(data: headData, encoding: .isoLatin1) else {
+                return nil
+            }
+            return extractTitle(from: html)
+        } catch {
+            return nil
+        }
+    }
+
+    nonisolated static func extractTitle(from html: String) -> String? {
+        let patterns = [
+            #"(?is)<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']"#,
+            #"(?is)<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']"#,
+            #"(?is)<title[^>]*>([^<]+)</title>"#,
+        ]
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
+                  let range = Range(match.range(at: 1), in: html)
+            else { continue }
+            let cleaned = decodeBasicHTMLEntities(String(html[range]))
+                .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty { return cleaned }
+        }
+        return nil
+    }
+
+    private nonisolated static func decodeBasicHTMLEntities(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&#x27;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
     }
 
     // MARK: Image Download

@@ -147,6 +147,17 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(counts.math, 0)
     }
 
+    func testExtractTitlePrefersOGTitleAndDecodesEntities() {
+        let html = """
+        <html><head>
+        <title>Fallback &amp; Title</title>
+        <meta property="og:title" content="OG &quot;Article&quot; Title">
+        </head></html>
+        """
+        XCTAssertEqual(ArticleExtractor.extractTitle(from: html), "OG \"Article\" Title")
+        XCTAssertEqual(ArticleExtractor.extractTitle(from: "<title>Only &amp; Title</title>"), "Only & Title")
+    }
+
     func testRefetchDoesNotOverwriteWithWorseResult() throws {
         let now = Date()
         let okMeta = ArticleMetadata(
