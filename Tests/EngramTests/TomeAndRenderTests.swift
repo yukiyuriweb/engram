@@ -209,6 +209,35 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertEqual(cells[2], #"$|v_s| < z_{\mathrm{tr}}$"#)
     }
 
+    func testMermaidDetectionAndTwitterEmbedLoader() {
+        let meta = ArticleMetadata(
+            id: "mrmd1234",
+            title: "Diagram Test",
+            url: "https://example.com/diagram",
+            author: [],
+            site: "Zenn",
+            published: nil,
+            saved: Date(),
+            conversion: .ok,
+            missing: []
+        )
+        let md = """
+        ```
+        flowchart LR
+          A --> B
+        ```
+
+        ```mermaid
+        sequenceDiagram
+          Alice->>Bob: Hi
+        ```
+        """
+        let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
+        XCTAssertTrue(html.contains("engram-mermaid://bundle/mermaid.min.js"))
+        let count = html.components(separatedBy: "class=\"engram-mermaid\"").count - 1
+        XCTAssertEqual(count, 2)
+    }
+
     @MainActor
     func testReadingStatePersistence() {
         let stateFile = tempRoot.appendingPathComponent("state.json")

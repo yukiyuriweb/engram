@@ -63,12 +63,12 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
-/// Serves bundled KaTeX assets (`katex.min.js`, `katex.min.css`, `fonts/*.woff2`) via `engram-katex://`.
-final class BundledKatexSchemeHandler: NSObject, WKURLSchemeHandler {
+/// Serves bundled read-only library assets (KaTeX, Mermaid) from `Contents/Resources/<folder>/`.
+final class BundledResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let baseURL: URL?
 
-    override init() {
-        self.baseURL = Bundle.main.resourceURL?.appendingPathComponent("katex", isDirectory: true)
+    init(folder: String) {
+        self.baseURL = Bundle.main.resourceURL?.appendingPathComponent(folder, isDirectory: true)
         super.init()
     }
 
@@ -117,16 +117,19 @@ struct ArticleWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> WKWebView {
         let handler = ArticleAssetSchemeHandler()
-        let katexHandler = BundledKatexSchemeHandler()
+        let katexHandler = BundledResourceSchemeHandler(folder: "katex")
+        let mermaidHandler = BundledResourceSchemeHandler(folder: "mermaid")
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(handler, forURLScheme: MarkdownHTMLRenderer.assetScheme)
         config.setURLSchemeHandler(katexHandler, forURLScheme: MarkdownHTMLRenderer.katexScheme)
+        config.setURLSchemeHandler(mermaidHandler, forURLScheme: MarkdownHTMLRenderer.mermaidScheme)
         config.userContentController.add(context.coordinator, name: "scroll")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         context.coordinator.schemeHandler = handler
         context.coordinator.katexHandler = katexHandler
+        context.coordinator.mermaidHandler = mermaidHandler
         return webView
     }
 
@@ -153,7 +156,8 @@ struct ArticleWebView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var schemeHandler: ArticleAssetSchemeHandler?
-        var katexHandler: BundledKatexSchemeHandler?
+        var katexHandler: BundledResourceSchemeHandler?
+        var mermaidHandler: BundledResourceSchemeHandler?
         var loadedArticleID: String?
         var loadedBody: String?
         var loadedFontSize: Double?

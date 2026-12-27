@@ -6,6 +6,7 @@ import Foundation
 enum MarkdownHTMLRenderer {
     static let assetScheme = "engram-asset"
     static let katexScheme = "engram-katex"
+    static let mermaidScheme = "engram-mermaid"
 
     private static let youtubeRegex = try! NSRegularExpression(
         pattern: #"^https?://(?:(?:www\.)?youtube\.com/watch\?[^\s]*v=([A-Za-z0-9_-]{6,})|youtu\.be/([A-Za-z0-9_-]{6,}))(?:[^\s]*)$"#,
@@ -33,10 +34,11 @@ enum MarkdownHTMLRenderer {
         <head>
         <meta charset="utf-8">
         <meta name="color-scheme" content="light dark">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): \(mermaidScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
         <title>\(titleHTML)</title>
         <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
         <script src="\(katexScheme)://bundle/katex.min.js"></script>
+        <script src="\(mermaidScheme)://bundle/mermaid.min.js"></script>
         <style>
         :root {
           --font-size: \(clampedFont)px;
@@ -218,6 +220,20 @@ enum MarkdownHTMLRenderer {
           margin: 1.2em 0;
           text-align: center;
         }
+        .engram-mermaid {
+          display: flex;
+          justify-content: center;
+          overflow-x: auto;
+          padding: 16px;
+          margin: 1.4em 0;
+          background: var(--surface);
+          border: 1px solid var(--border);
+          border-radius: 8px;
+        }
+        .engram-mermaid svg {
+          max-width: 100%;
+          height: auto;
+        }
         </style>
         </head>
         <body>
@@ -274,6 +290,28 @@ enum MarkdownHTMLRenderer {
               }
             }
           }
+          if (typeof window.mermaid !== "undefined") {
+            const isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+            window.mermaid.initialize({
+              startOnLoad: false,
+              securityLevel: "strict",
+              theme: isDark ? "dark" : "default"
+            });
+            const blocks = document.querySelectorAll(".engram-mermaid");
+            blocks.forEach((el, idx) => {
+              const source = el.getAttribute("data-mermaid") || el.textContent || "";
+              window.mermaid.render("engram-mermaid-svg-" + idx, source)
+                .then(({ svg }) => { el.innerHTML = svg; })
+                .catch(() => { el.textContent = source; });
+            });
+          }
+          if (document.querySelector("blockquote.twitter-tweet")) {
+            const s = document.createElement("script");
+            s.src = "https://platform.twitter.com/widgets.js";
+            s.async = true;
+            s.charset = "utf-8";
+            document.body.appendChild(s);
+          }
         })();
         </script>
         </body>
@@ -314,8 +352,14 @@ enum MarkdownHTMLRenderer {
                     html.append("<div class=\"engram-math-display\" data-tex=\"\(attr)\">$$\(attr)$$</div>")
                     continue
                 }
+                let rawCode = codeLines.joined(separator: "\n")
+                if langLower == "mermaid" || (langLower.isEmpty && isMermaidSource(rawCode)) {
+                    let attr = escapeHTML(rawCode)
+                    html.append("<div class=\"engram-mermaid\" data-mermaid=\"\(attr)\"><pre><code>\(attr)</code></pre></div>")
+                    continue
+                }
                 let langBadge = fence.lang.isEmpty ? "" : "<span class=\"code-lang\">\(escapeHTML(fence.lang))</span>"
-                let codeEscaped = escapeHTML(codeLines.joined(separator: "\n"))
+                let codeEscaped = escapeHTML(rawCode)
                 html.append("<pre>\(langBadge)<code>\(codeEscaped)</code></pre>")
                 continue
             }
@@ -768,6 +812,19 @@ enum MarkdownHTMLRenderer {
         }
         cells.append(current.trimmingCharacters(in: .whitespaces))
         return cells
+    }
+
+    private static func isMermaidSource(_ code: String) -> Bool {
+        let firstLine = code.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first(where: { !$0.isEmpty }) ?? ""
+        let prefixes = [
+            "flowchart ", "flowchart\t", "graph ", "graph\t",
+            "sequenceDiagram", "stateDiagram", "classDiagram",
+            "erDiagram", "gantt", "pie", "gitGraph",
+            "mindmap", "timeline", "xychart-beta",
+        ]
+        return prefixes.contains { firstLine.hasPrefix($0) }
     }
 
     private static func isUnorderedListItem(_ trimmed: String) -> Bool {
