@@ -307,6 +307,13 @@ enum MarkdownHTMLRenderer {
                     codeLines.append(lines[i])
                     i += 1
                 }
+                let langLower = fence.lang.lowercased()
+                if langLower == "math" || langLower == "latex" || langLower == "tex" {
+                    let tex = codeLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let attr = escapeHTML(tex)
+                    html.append("<div class=\"engram-math-display\" data-tex=\"\(attr)\">$$\(attr)$$</div>")
+                    continue
+                }
                 let langBadge = fence.lang.isEmpty ? "" : "<span class=\"code-lang\">\(escapeHTML(fence.lang))</span>"
                 let codeEscaped = escapeHTML(codeLines.joined(separator: "\n"))
                 html.append("<pre>\(langBadge)<code>\(codeEscaped)</code></pre>")
@@ -557,9 +564,9 @@ enum MarkdownHTMLRenderer {
         s = s.replacingOccurrences(of: "\\]", with: "]")
         s = s.replacingOccurrences(of: "\\{", with: "{")
         s = s.replacingOccurrences(of: "\\}", with: "}")
-        // Convert double-escaped TeX commands (`\\omega` -> `\omega`) while keeping matrix row breaks (`\\ ` / `\\\n`).
+        // Convert double-escaped TeX commands (`\\omega` -> `\omega`) while keeping matrix/aligned
+        // line breaks (`\\` followed by whitespace, newline, or `&`).
         s = replaceRegex(in: s, pattern: #"\\\\([A-Za-z])"#) { "\\\($0[1])" }
-        s = s.replacingOccurrences(of: "\\\\ ", with: "\\ ")
         return s
     }
 

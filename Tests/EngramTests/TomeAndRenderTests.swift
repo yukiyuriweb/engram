@@ -167,7 +167,16 @@ final class TomeAndRenderTests: XCTestCase {
         let md = #"""
         Inline $(\\Omega, \\tau\_0)$ formula.
 
-        $$\\mathbf{z}(t) \equiv \begin{bmatrix} v\_f(t) \\ v\_s(t) \end{bmatrix} \in \mathbb{R}^2$$
+        $$\\begin{aligned}
+        L &= a \\  
+        &= b
+        \\end{aligned}$$
+
+        ```math
+        \begin{aligned}
+        \Psi(u) &= \phi(u)
+        \end{aligned}
+        ```
         """#
         let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
         XCTAssertTrue(html.contains("engram-katex://bundle/katex.min.js"))
@@ -176,6 +185,11 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertTrue(html.contains("engram-math-display"))
         XCTAssertTrue(html.contains("\\Omega"))
         XCTAssertTrue(html.contains("\\tau_0"))
+        // Keep aligned line break `\\` intact and render ```math as display math rather than <pre>.
+        XCTAssertTrue(html.contains("\\\\"))
+        XCTAssertFalse(html.contains("\\= b"))
+        XCTAssertFalse(html.contains("<span class=\"code-lang\">math</span>"))
+        XCTAssertTrue(html.contains("\\Psi(u)"))
     }
 
     @MainActor
