@@ -200,6 +200,15 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertEqual(collapsedPlain, "P_A = sqrt(2)")
     }
 
+    func testTableRowPreservesEscapedPipes() {
+        let row = #"$C_1$ | **Range** | $\|v_s\| < z_{\mathrm{tr}}$"#
+        let cells = MarkdownHTMLRenderer.parseTableRow("| " + row + " |")
+        XCTAssertEqual(cells.count, 3)
+        XCTAssertEqual(cells[0], #"$C_1$"#)
+        XCTAssertEqual(cells[1], #"**Range**"#)
+        XCTAssertEqual(cells[2], #"$|v_s| < z_{\mathrm{tr}}$"#)
+    }
+
     @MainActor
     func testReadingStatePersistence() {
         let stateFile = tempRoot.appendingPathComponent("state.json")

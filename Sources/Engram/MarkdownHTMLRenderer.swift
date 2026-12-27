@@ -79,25 +79,8 @@ enum MarkdownHTMLRenderer {
           -webkit-font-smoothing: antialiased;
         }
         main {
-          max-width: 960px;
+          max-width: 740px;
           margin: 0 auto;
-        }
-        .article-header,
-        .article-body > p,
-        .article-body > h1,
-        .article-body > h2,
-        .article-body > h3,
-        .article-body > h4,
-        .article-body > h5,
-        .article-body > h6,
-        .article-body > ul,
-        .article-body > ol,
-        .article-body > blockquote,
-        .article-body > hr,
-        .article-body > .tweet-fallback {
-          max-width: 680px;
-          margin-left: auto;
-          margin-right: auto;
         }
         .article-header {
           margin-bottom: 32px;
@@ -755,11 +738,36 @@ enum MarkdownHTMLRenderer {
         }
     }
 
-    private static func parseTableRow(_ line: String) -> [String] {
+    /// Splits a Markdown table row on unescaped `|` characters, preserving `\|` inside cells (e.g. math norms).
+    static func parseTableRow(_ line: String) -> [String] {
         var s = line.trimmingCharacters(in: .whitespaces)
         if s.hasPrefix("|") { s.removeFirst() }
-        if s.hasSuffix("|") { s.removeLast() }
-        return s.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+        if s.hasSuffix("|") && !s.hasSuffix("\\|") { s.removeLast() }
+
+        var cells: [String] = []
+        var current = ""
+        var i = s.startIndex
+        let end = s.endIndex
+        while i < end {
+            let ch = s[i]
+            if ch == "\\" {
+                let next = s.index(after: i)
+                if next < end && s[next] == "|" {
+                    current.append("|")
+                    i = s.index(after: next)
+                    continue
+                }
+            }
+            if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(ch)
+            }
+            i = s.index(after: i)
+        }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 
     private static func isUnorderedListItem(_ trimmed: String) -> Bool {
