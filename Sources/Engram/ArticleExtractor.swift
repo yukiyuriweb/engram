@@ -308,8 +308,13 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           return true;
         }).length;
         const tables = Array.from(root.querySelectorAll("table")).filter((el) => !isChrome(el)).length;
-        const math = Array.from(root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']"))
-          .filter((el) => !isChrome(el)).length;
+        const mathNodes = Array.from(root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']"));
+        const math = mathNodes.filter((el) => {
+          if (isChrome(el)) return false;
+          // Count only outermost math nodes so KaTeX's nested <math> and <annotation> are not triple-counted.
+          if (el.parentElement && el.parentElement.closest(".katex, .MathJax, math")) return false;
+          return true;
+        }).length;
         const tweetEmbeds = Array.from(root.querySelectorAll("blockquote.twitter-tweet, iframe[src*='platform.twitter.com']"))
           .filter((el) => !isChrome(el)).length;
         const ytEmbeds = Array.from(root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']"))
@@ -586,7 +591,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             URLQueryItem(name: "format", value: "json"),
         ]
         guard let endpoint = components.url else { return nil }
-        var request = URLRequest(url: endpoint, timeoutInterval: 6)
+        let request = URLRequest(url: endpoint, timeoutInterval: 6)
         do {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
