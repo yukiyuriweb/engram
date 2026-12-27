@@ -357,18 +357,53 @@ final class EngramStore: ObservableObject {
     }
 
     func startCalendarImport(calendar: ParsedCalendar, selectedEntries: [CalendarEntry]) {
-        // Reuse an existing Tome with the same title so re-importing only adds new entries.
+        // Prefer matching by saved `source_calendar` URL, then fall back to exact title.
         let target: Tome?
-        if let existing = tomes.first(where: { !$0.isReadLater && $0.title == calendar.title }) {
-            target = existing
+        if let existing = tomes.first(where: { !$0.isReadLater && $0.sourceCalendarURL == calendar.sourceURL })
+            ?? tomes.first(where: { !$0.isReadLater && $0.title == calendar.title }) {
+            if let updated = try? TomeStore.setSourceCalendar(calendar.sourceURL, for: existing) {
+                replaceTome(updated)
+                target = updated
+            } else {
+                target = existing
+            }
+        } else if let created = try? TomeStore.create(title: calendar.title, sourceCalendarURL: calendar.sourceURL, root: rootURL) {
+            tomes.append(created)
+            sortTomes()
+            readingState.markTomeUsed(created.id)
+            target = created
         } else {
-            target = createTome(title: calendar.title)
+            target = nil
         }
         if let target {
             sidebarSelection = .tome(target.id)
         }
         let urls = selectedEntries.map(\.url)
         startBatchImport(urls: urls, targetTome: target, invalidCount: 0)
+    }
+
+    func refreshCalendar(for tome: Tome) {
+        guard let calURL = tome.sourceCalendarURL else { return }
+        isWorking = true
+        statusMessage = String(localized: "Checking calendar for new articles…")
+        Task {
+            defer { isWorking = false }
+            do {
+                let cal = try await AdventCalendarParser.fetch(url: calURL)
+                let existingIDs = Set(tome.entries.compactMap(\.articleID))
+                let newEntries = cal.entries.filter { entry in
+                    guard let norm = URLNormalizer.normalize(entry.url) else { return false }
+                    return !existingIDs.contains(URLNormalizer.deterministicID(for: norm))
+                }
+                if newEntries.isEmpty {
+                    statusMessage = String(localized: "No new articles found in “\(tome.title)”.")
+                    return
+                }
+                startBatchImport(urls: newEntries.map(\.url), targetTome: tome, invalidCount: 0)
+            } catch {
+                statusMessage = error.localizedDescription
+            }
+        }
     }
 
     func pauseImport() {

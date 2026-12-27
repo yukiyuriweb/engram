@@ -49,6 +49,16 @@ struct ContentView: View {
                 }
             }
             ToolbarItem(placement: .automatic) {
+                if let tome = store.selectedTome, tome.sourceCalendarURL != nil {
+                    Button {
+                        store.refreshCalendar(for: tome)
+                    } label: {
+                        Label(String(localized: "Update Calendar"), systemImage: "calendar.badge.clock")
+                    }
+                    .disabled(store.isWorking || store.importProgress != nil)
+                }
+            }
+            ToolbarItem(placement: .automatic) {
                 Button {
                     store.reload()
                 } label: {
@@ -189,6 +199,11 @@ struct ContentView: View {
                     .tag(SidebarSelection.tome(tome.id))
                     .contextMenu {
                         if !tome.isReadLater {
+                            if tome.sourceCalendarURL != nil {
+                                Button(String(localized: "Update Calendar")) {
+                                    store.refreshCalendar(for: tome)
+                                }
+                            }
                             Button(String(localized: "Rename…")) {
                                 renameInput = tome.title
                                 renamingTome = tome
@@ -715,6 +730,7 @@ private struct AdventCalendarImportSheet: View {
     @State private var errorMessage: String?
     @State private var parsed: ParsedCalendar?
     @State private var entries: [CalendarEntry] = []
+    @State private var existingIDs = Set<String>()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -747,13 +763,21 @@ private struct AdventCalendarImportSheet: View {
                 Text("\(parsed.title) — \(entries.filter(\.isIncluded).count) selected (\(parsed.skippedCount) skipped)")
                     .font(.subheadline.weight(.semibold))
                 List($entries) { $entry in
+                    let alreadyAdded = isAlreadyAdded(entry)
                     Toggle(isOn: $entry.isIncluded) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Text("S\(entry.series) D\(entry.day)")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(.secondary)
                             Text(entry.title)
+                                .foregroundStyle(alreadyAdded ? .secondary : .primary)
                                 .lineLimit(1)
+                            if alreadyAdded {
+                                Spacer()
+                                Text(String(localized: "Added"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -777,18 +801,35 @@ private struct AdventCalendarImportSheet: View {
         .frame(minWidth: 520)
     }
 
+    private func isAlreadyAdded(_ entry: CalendarEntry) -> Bool {
+        guard let norm = URLNormalizer.normalize(entry.url) else { return false }
+        return existingIDs.contains(URLNormalizer.deterministicID(for: norm))
+    }
+
     private func loadCalendar() {
         isLoading = true
         errorMessage = nil
         parsed = nil
         entries = []
+        existingIDs = []
         let raw = calendarURL.trimmingCharacters(in: .whitespacesAndNewlines)
         Task {
             defer { isLoading = false }
             do {
                 let cal = try await AdventCalendarParser.fetch(url: raw)
+                let matchedTome = store.tomes.first(where: { !$0.isReadLater && $0.sourceCalendarURL == cal.sourceURL })
+                    ?? store.tomes.first(where: { !$0.isReadLater && $0.title == cal.title })
+                let addedSet = Set(matchedTome?.entries.compactMap(\.articleID) ?? [])
+                existingIDs = addedSet
                 parsed = cal
-                entries = cal.entries
+                entries = cal.entries.map { entry in
+                    var copy = entry
+                    if let norm = URLNormalizer.normalize(entry.url),
+                       addedSet.contains(URLNormalizer.deterministicID(for: norm)) {
+                        copy.isIncluded = false
+                    }
+                    return copy
+                }
             } catch {
                 errorMessage = error.localizedDescription
             }

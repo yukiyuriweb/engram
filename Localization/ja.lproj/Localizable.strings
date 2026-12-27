@@ -86,3 +86,7 @@
 "This site is not supported yet. Supported sites: Adventar and Qiita. You can paste the article URLs directly using Add Multiple URLs…" = "このサイトはまだ未対応です（対応: Adventar / Qiita）。「URL をまとめて追加…」から記事 URL を直接貼り付けてください。";
 "Invalid calendar URL." = "無効なカレンダー URL です。";
 "Couldn’t find calendar entries on that page." = "ページからカレンダーの記事一覧を見つけられませんでした。";
+"Update Calendar" = "カレンダーを更新";
+"Checking calendar for new articles…" = "カレンダーの新着記事を確認中…";
+"No new articles found in “%@”." = "「%@」に新着記事はありませんでした。";
+"Added" = "追加済み";

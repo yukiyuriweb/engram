@@ -11,6 +11,7 @@ struct Tome: Identifiable, Sendable, Equatable {
     var id: String { fileURL.deletingPathExtension().lastPathComponent }
     var title: String
     var created: String?
+    var sourceCalendarURL: String?
     var fileURL: URL
     var entries: [TomeEntry]
 
@@ -68,15 +69,16 @@ enum TomeStore {
 
     static func load(fileURL: URL) throws -> Tome {
         let content = try String(contentsOf: fileURL, encoding: .utf8)
-        let (title, created) = parseFrontmatter(content, fallbackTitle: fileURL.deletingPathExtension().lastPathComponent)
+        let (title, created, sourceCalendarURL) = parseFrontmatter(content, fallbackTitle: fileURL.deletingPathExtension().lastPathComponent)
         let entries = parseEntries(in: content)
-        return Tome(title: title, created: created, fileURL: fileURL, entries: entries)
+        return Tome(title: title, created: created, sourceCalendarURL: sourceCalendarURL, fileURL: fileURL, entries: entries)
     }
 
     @discardableResult
     static func create(
         title: String,
         fileID: String? = nil,
+        sourceCalendarURL: String? = nil,
         root: URL = ArticleBundleStore.defaultRoot,
         now: Date = Date()
     ) throws -> Tome {
@@ -87,15 +89,43 @@ enum TomeStore {
         let fileURL = uniqueFileURL(in: dir, baseName: baseID)
         let created = dateFormatter.string(from: now)
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let content = """
-        ---
-        title: "\(escapeYAML(cleanTitle.isEmpty ? baseID : cleanTitle))"
-        created: \(created)
-        ---
-
-        """
+        var lines = [
+            "---",
+            "title: \"\(escapeYAML(cleanTitle.isEmpty ? baseID : cleanTitle))\"",
+            "created: \(created)",
+        ]
+        if let cal = sourceCalendarURL?.trimmingCharacters(in: .whitespacesAndNewlines), !cal.isEmpty {
+            lines.append("source_calendar: \(cal)")
+        }
+        lines.append("---")
+        let content = lines.joined(separator: "\n") + "\n\n"
         try Data(content.utf8).write(to: fileURL, options: .atomic)
         return try load(fileURL: fileURL)
+    }
+
+    /// Updates or inserts `source_calendar:` in the Tome's frontmatter without touching its body.
+    @discardableResult
+    static func setSourceCalendar(_ urlString: String, for tome: Tome) throws -> Tome {
+        let clean = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return tome }
+
+        let current = try String(contentsOf: tome.fileURL, encoding: .utf8)
+        var lines = current.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        let calLine = "source_calendar: \(clean)"
+
+        if lines.first == "---", let closing = lines.dropFirst().firstIndex(of: "---") {
+            if let idx = lines[1..<closing].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("source_calendar:") }) {
+                lines[idx] = calLine
+            } else {
+                lines.insert(calLine, at: closing)
+            }
+        } else {
+            lines.insert(contentsOf: ["---", calLine, "---", ""], at: 0)
+        }
+
+        let updated = lines.joined(separator: "\n")
+        try Data(updated.utf8).write(to: tome.fileURL, options: .atomic)
+        return try load(fileURL: tome.fileURL)
     }
 
     /// Appends a single Markdown link line to the end of the Tome file without touching any existing lines.
@@ -204,12 +234,13 @@ enum TomeStore {
 
     // MARK: Parsing
 
-    static func parseFrontmatter(_ content: String, fallbackTitle: String) -> (title: String, created: String?) {
+    static func parseFrontmatter(_ content: String, fallbackTitle: String) -> (title: String, created: String?, sourceCalendarURL: String?) {
         var title = fallbackTitle
         var created: String?
+        var sourceCalendarURL: String?
         guard content.hasPrefix("---\n"),
               let endRange = content.range(of: "\n---\n", range: content.index(content.startIndex, offsetBy: 4)..<content.endIndex)
-        else { return (title, created) }
+        else { return (title, created, sourceCalendarURL) }
 
         let fm = content[content.index(content.startIndex, offsetBy: 4)..<endRange.lowerBound]
         for rawLine in fm.split(whereSeparator: \.isNewline) {
@@ -224,8 +255,9 @@ enum TomeStore {
             }
             if key == "title", !value.isEmpty { title = value }
             if key == "created", !value.isEmpty { created = value }
+            if key == "source_calendar", !value.isEmpty { sourceCalendarURL = value }
         }
-        return (title, created)
+        return (title, created, sourceCalendarURL)
     }
 
     static func parseEntries(in content: String) -> [TomeEntry] {
