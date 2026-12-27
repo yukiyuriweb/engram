@@ -21,7 +21,7 @@ enum MarkdownHTMLRenderer {
         markdown: String,
         fontSize: Double = 16
     ) -> String {
-        let bodyHTML = renderBody(markdown)
+        let bodyHTML = renderBody(markdown, articleID: metadata.id)
         let titleHTML = escapeHTML(metadata.title.isEmpty ? metadata.url : metadata.title)
         let metaParts = buildMetaParts(metadata)
         let metaHTML = metaParts.isEmpty ? "" : "<div class=\"article-meta\">\(metaParts.joined(separator: " · "))</div>"
@@ -281,7 +281,7 @@ enum MarkdownHTMLRenderer {
         """
     }
 
-    static func renderBody(_ markdown: String) -> String {
+    static func renderBody(_ markdown: String, articleID: String = "article") -> String {
         let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var html: [String] = []
         var i = 0
@@ -355,13 +355,13 @@ enum MarkdownHTMLRenderer {
 
             // ATX Heading
             if let (level, text) = parseHeading(trimmed) {
-                html.append("<h\(level)>\(renderInline(text))</h\(level)>")
+                html.append("<h\(level)>\(renderInline(text, articleID: articleID))</h\(level)>")
                 i += 1
                 continue
             }
 
             // Standalone YouTube / Tweet URL
-            if let embed = renderStandaloneEmbed(trimmed, fallbackLines: []) {
+            if let embed = renderStandaloneEmbed(trimmed, fallbackLines: [], articleID: articleID) {
                 html.append(embed)
                 i += 1
                 continue
@@ -378,7 +378,7 @@ enum MarkdownHTMLRenderer {
                     quoteLines.append(inner)
                     i += 1
                 }
-                html.append(renderBlockquote(quoteLines))
+                html.append(renderBlockquote(quoteLines, articleID: articleID))
                 continue
             }
 
@@ -392,10 +392,10 @@ enum MarkdownHTMLRenderer {
                     i += 1
                 }
                 var t = "<table><thead><tr>"
-                t += headerCells.map { "<th>\(renderInline($0))</th>" }.joined()
+                t += headerCells.map { "<th>\(renderInline($0, articleID: articleID))</th>" }.joined()
                 t += "</tr></thead><tbody>"
                 for row in bodyRows {
-                    t += "<tr>" + row.map { "<td>\(renderInline($0))</td>" }.joined() + "</tr>"
+                    t += "<tr>" + row.map { "<td>\(renderInline($0, articleID: articleID))</td>" }.joined() + "</tr>"
                 }
                 t += "</tbody></table>"
                 html.append(t)
@@ -411,7 +411,7 @@ enum MarkdownHTMLRenderer {
                     items.append(String(lt.dropFirst(2)))
                     i += 1
                 }
-                html.append("<ul>" + items.map { "<li>\(renderInline($0))</li>" }.joined() + "</ul>")
+                html.append("<ul>" + items.map { "<li>\(renderInline($0, articleID: articleID))</li>" }.joined() + "</ul>")
                 continue
             }
 
@@ -423,7 +423,7 @@ enum MarkdownHTMLRenderer {
                     items.append(next)
                     i += 1
                 }
-                html.append("<ol>" + items.map { "<li>\(renderInline($0))</li>" }.joined() + "</ol>")
+                html.append("<ol>" + items.map { "<li>\(renderInline($0, articleID: articleID))</li>" }.joined() + "</ol>")
                 continue
             }
 
@@ -435,43 +435,43 @@ enum MarkdownHTMLRenderer {
                 if nextTrimmed.isEmpty || nextTrimmed.hasPrefix("#") || nextTrimmed.hasPrefix(">")
                     || parseOpeningFence(lines[i]) != nil || isUnorderedListItem(nextTrimmed)
                     || parseOrderedListItem(nextTrimmed) != nil
-                    || renderStandaloneEmbed(nextTrimmed, fallbackLines: []) != nil {
+                    || renderStandaloneEmbed(nextTrimmed, fallbackLines: [], articleID: articleID) != nil {
                     break
                 }
                 paraLines.append(nextTrimmed)
                 i += 1
             }
-            html.append("<p>\(paraLines.map(renderInline).joined(separator: "<br>"))</p>")
+            html.append("<p>\(paraLines.map { renderInline($0, articleID: articleID) }.joined(separator: "<br>"))</p>")
         }
 
         return html.joined(separator: "\n")
     }
 
-    private static func renderBlockquote(_ quoteLines: [String]) -> String {
+    private static func renderBlockquote(_ quoteLines: [String], articleID: String) -> String {
         guard let first = quoteLines.first?.trimmingCharacters(in: .whitespaces) else {
             return "<blockquote></blockquote>"
         }
 
         if first.hasPrefix("[!NOTE]") || first.hasPrefix("[!TIP]") || first.hasPrefix("[!IMPORTANT]") {
-            let body = quoteLines.dropFirst().map(renderInline).joined(separator: "<br>")
+            let body = quoteLines.dropFirst().map { renderInline($0, articleID: articleID) }.joined(separator: "<br>")
             return "<blockquote class=\"callout-note\">\(body)</blockquote>"
         }
         if first.hasPrefix("[!WARNING]") || first.hasPrefix("[!CAUTION]") {
-            let body = quoteLines.dropFirst().map(renderInline).joined(separator: "<br>")
+            let body = quoteLines.dropFirst().map { renderInline($0, articleID: articleID) }.joined(separator: "<br>")
             return "<blockquote class=\"callout-warning\">\(body)</blockquote>"
         }
 
         // Check if the final non-empty line is a standalone tweet URL
         if let last = quoteLines.last?.trimmingCharacters(in: .whitespaces),
-           let embed = renderStandaloneEmbed(last, fallbackLines: Array(quoteLines.dropLast())) {
+           let embed = renderStandaloneEmbed(last, fallbackLines: Array(quoteLines.dropLast()), articleID: articleID) {
             return embed
         }
 
-        let body = quoteLines.map(renderInline).joined(separator: "<br>")
+        let body = quoteLines.map { renderInline($0, articleID: articleID) }.joined(separator: "<br>")
         return "<blockquote>\(body)</blockquote>"
     }
 
-    private static func renderStandaloneEmbed(_ trimmed: String, fallbackLines: [String]) -> String? {
+    private static func renderStandaloneEmbed(_ trimmed: String, fallbackLines: [String], articleID: String) -> String? {
         let range = NSRange(trimmed.startIndex..., in: trimmed)
         if let yt = youtubeRegex.firstMatch(in: trimmed, range: range), yt.range.length == range.length {
             let idRange = yt.range(at: 1).location != NSNotFound ? yt.range(at: 1) : yt.range(at: 2)
@@ -488,7 +488,7 @@ enum MarkdownHTMLRenderer {
             let quoteHTML = fallbackLines
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
-                .map(renderInline)
+                .map { renderInline($0, articleID: articleID) }
                 .joined(separator: "<br>")
             let safeURL = sanitizeURL(trimmed) ?? ""
             let escapedURL = escapeHTML(safeURL)
@@ -505,7 +505,7 @@ enum MarkdownHTMLRenderer {
     }
 
     /// Escapes raw HTML first, then converts safe Markdown inline syntax.
-    static func renderInline(_ raw: String) -> String {
+    static func renderInline(_ raw: String, articleID: String = "article") -> String {
         var result = escapeHTML(raw)
 
         // Inline code: protect contents so other patterns do not touch code spans.
@@ -524,7 +524,7 @@ enum MarkdownHTMLRenderer {
         result = replaceRegex(in: result, pattern: #"!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)"#) { groups in
             let alt = groups[1]
             let src = unescapeHTMLAttribute(groups[2])
-            let resolved = resolveImageURL(src)
+            let resolved = resolveImageURL(src, articleID: articleID)
             guard !resolved.isEmpty else { return alt }
             return "<img src=\"\(escapeHTML(resolved))\" alt=\"\(alt)\" loading=\"lazy\">"
         }
@@ -634,15 +634,15 @@ enum MarkdownHTMLRenderer {
         return output
     }
 
-    private static func resolveImageURL(_ raw: String) -> String {
+    private static func resolveImageURL(_ raw: String, articleID: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("./assets/") {
             let fileName = String(trimmed.dropFirst("./assets/".count))
-            return "\(assetScheme)://article/\(fileName)"
+            return "\(assetScheme)://\(articleID)/\(fileName)"
         }
         if trimmed.hasPrefix("assets/") {
             let fileName = String(trimmed.dropFirst("assets/".count))
-            return "\(assetScheme)://article/\(fileName)"
+            return "\(assetScheme)://\(articleID)/\(fileName)"
         }
         return sanitizeURL(trimmed) ?? ""
     }

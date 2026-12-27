@@ -146,7 +146,7 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertTrue(html.contains("&lt;script&gt;alert"))
         XCTAssertFalse(html.contains("href=\"javascript:"))
         XCTAssertFalse(html.contains("<img src=x onerror="))
-        XCTAssertTrue(html.contains("engram-asset://article/01.png"))
+        XCTAssertTrue(html.contains("engram-asset://abcd1234/01.png"))
         XCTAssertTrue(html.contains("callout-note"))
         XCTAssertTrue(html.contains("tweet-fallback"))
         XCTAssertTrue(html.contains("https://x.com/user/status/1234567890"))

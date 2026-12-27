@@ -33,7 +33,16 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
         }
 
         let mime = Self.mimeType(for: fileURL.pathExtension.lowercased())
-        let response = URLResponse(url: url, mimeType: mime, expectedContentLength: data.count, textEncodingName: nil)
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: 200,
+            httpVersion: "HTTP/1.1",
+            headerFields: [
+                "Content-Type": mime,
+                "Content-Length": "\(data.count)",
+                "Cache-Control": "no-store",
+            ]
+        )!
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
         urlSchemeTask.didFinish()
