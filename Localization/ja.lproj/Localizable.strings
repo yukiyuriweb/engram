@@ -154,3 +154,10 @@
 "Article Only" = "本文だけを表示";
 "Article Only (⇧⌘R)" = "本文だけを表示（⇧⌘R）";
 "Show Full Page (⇧⌘R)" = "ページ全体を表示（⇧⌘R）";
+
+/* Menu bar */
+"Open Engram" = "Engram を開く";
+"Show Unread Count in Menu Bar" = "メニューバーに未読数を表示";
+"Open at Login" = "ログイン時に開く";
+"Quit Engram" = "Engram を終了";
+"%lld unread" = "未読 %lld 件";
