@@ -162,6 +162,21 @@ struct ArticleWebView: NSViewRepresentable {
         config.setURLSchemeHandler(katexHandler, forURLScheme: MarkdownHTMLRenderer.katexScheme)
         config.setURLSchemeHandler(mermaidHandler, forURLScheme: MarkdownHTMLRenderer.mermaidScheme)
         config.setURLSchemeHandler(hljsHandler, forURLScheme: MarkdownHTMLRenderer.hljsScheme)
+        // Inject bundled JS libraries as user scripts so they execute even when an article uses
+        // `baseURL: https://engram.local/` (required for YouTube embeds / Referer header).
+        for (folder, file) in [
+            ("katex", "katex.min.js"),
+            ("mermaid", "mermaid.min.js"),
+            ("hljs", "highlight.min.js"),
+        ] {
+            if let scriptURL = Bundle.main.resourceURL?.appendingPathComponent(folder).appendingPathComponent(file),
+               let source = try? String(contentsOf: scriptURL, encoding: .utf8)
+            {
+                config.userContentController.addUserScript(
+                    WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+                )
+            }
+        }
         config.userContentController.add(context.coordinator, name: "scroll")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -203,8 +218,12 @@ struct ArticleWebView: NSViewRepresentable {
                 linkCards: linkCards,
                 allowRelativeAssets: localFolderRoot != nil
             )
-            // A non-nil HTTPS baseURL ensures WKWebView sends a Referer header for YouTube embeds (avoiding Error 153).
-            webView.loadHTMLString(html, baseURL: URL(string: "https://engram.local/"))
+            // Only set an HTTPS baseURL when YouTube embeds are present (to supply a Referer header and
+            // avoid Error 153). Using `nil` otherwise keeps custom scheme stylesheets and fonts working.
+            let baseURL: URL? = html.contains("youtube-nocookie.com/embed/")
+                ? URL(string: "https://engram.local/")
+                : nil
+            webView.loadHTMLString(html, baseURL: baseURL)
             context.coordinator.loadedFontSize = fontSize
         } else if context.coordinator.loadedFontSize != fontSize {
             context.coordinator.loadedFontSize = fontSize

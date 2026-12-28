@@ -213,7 +213,6 @@ final class TomeAndRenderTests: XCTestCase {
         ```
         """#
         let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
-        XCTAssertTrue(html.contains("engram-katex://bundle/katex.min.js"))
         XCTAssertTrue(html.contains("engram-katex://bundle/katex.min.css"))
         XCTAssertTrue(html.contains("engram-math-inline"))
         XCTAssertTrue(html.contains("engram-math-display"))
@@ -283,7 +282,7 @@ final class TomeAndRenderTests: XCTestCase {
         ```
         """
         let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
-        XCTAssertTrue(html.contains("engram-mermaid://bundle/mermaid.min.js"))
+        XCTAssertTrue(html.contains("class=\"engram-mermaid\""))
         let count = html.components(separatedBy: "class=\"engram-mermaid\"").count - 1
         XCTAssertEqual(count, 2)
     }
