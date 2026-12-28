@@ -1,10 +1,10 @@
 # CLAUDE.md
 
-Engram is a lightweight native macOS app (SwiftUI + WebKit, no external Swift dependencies) for saving articles as durable, self-contained Markdown bundles and reading them in focused Tomes.
+Engram is a lightweight native macOS app (SwiftUI + AppKit/WebKit, no external Swift dependencies) for subscribing to RSS feeds, saving articles as durable, self-contained Markdown bundles, and reading them in focused Tomes.
 
 ## Build and run
 
-- `./build.sh` builds a release binary and assembles `build/Engram.app` with its icon and ad-hoc signature. `./build.sh --install` installs it to `~/Applications`.
+- `./build.sh` builds a release binary and assembles `build/Engram.app` with its crimson icon and ad-hoc signature. `./build.sh --install` installs it to `~/Applications`.
 - `swift test` runs automated unit tests.
 - Requires macOS 27 (`swift-tools-version:6.4`, `platforms: [.macOS(.v27)]`, `swiftLanguageModes: [.v5]`).
 
@@ -12,9 +12,23 @@ Engram is a lightweight native macOS app (SwiftUI + WebKit, no external Swift de
 
 - **Self-contained article bundles.** Each saved article lives at `~/brain/engram/articles/YYYY/MM/YYYY-MM-DD_<id>_<slug>/index.md` with its images in `./assets/` using relative links (`./assets/01.png`). `<id>` is the first 8 hex characters of the SHA-256 hash of the normalized URL.
 - **No Obsidian coupling.** Use standard Markdown links and clean YAML frontmatter (`id`, `title`, `url`, `author`, `site`, `published`, `saved`, `conversion`, `missing`). Omit empty fields.
-- **Immutable articles, separate state.** Articles are only written on save or explicit re-fetch. Reading progress and future RSS state live in `~/Library/Application Support/Engram/state.json`.
+- **Immutable articles, separate state.** Articles are only written on save or explicit re-fetch. Reading progress, font size, recent Tomes, resurfacing history, RSS feeds, and feed articles live in `~/Library/Application Support/Engram/state.json`.
 - **Safe re-fetching.** Re-fetching replaces an existing `index.md` only when it succeeds and does not produce a worse conversion status or more missing structures.
 - **Structural verification.** Compare headings, code blocks (including content), images, tables, math expressions, and embeds before and after conversion. Record discrepancies in `conversion: partial` and `missing`.
+- **Tome edits preserve user content.** `TomeStore` only edits matching link lines or appends to the end of `tomes/*.md` so handwritten headings and notes remain untouched. Handle escaped brackets (`\[`, `\]`) in link labels.
+
+## Rendering & security
+
+- **Strict CSP & asset isolation.** Saved articles are rendered via `MarkdownHTMLRenderer` with raw HTML escaped (except safe `<br>`), `javascript:` links stripped, and `engram-asset://<article.id>/` restricted to the active article's `assets/` folder with `Cache-Control: no-store`.
+- **Offline bundled JS/CSS.** KaTeX (`engram-katex://`), Mermaid (`engram-mermaid://`), and highlight.js (`engram-hljs://`) are served from the app bundle with no CDN calls.
+- **Embeds.** X/Twitter embeds recognize both bare status URLs and Defuddle attribution blockquotes ending in a status link (`blockquote.twitter-tweet`), keeping the saved quote as offline fallback. YouTube embeds use `youtube-nocookie.com` with `baseURL: https://engram.local/` and `strict-origin-when-cross-origin` referrer policy to avoid Error 153.
+- **Feed web views.** RSS articles render as live web pages (never extracted/replaced) with `ContentBlocker` and toggleable `ArticleOnly` mode (`⇧⌘R`).
+
+## Architecture notes
+
+- **Shortcuts & menus.** App menu commands live in `EngramCommands` (`EngramApp.swift`) backed by action closures on `EngramStore`. Unmodified single-key shortcuts (`j`, `k`, `l`, `t`, `m`, `o`, `←`, `→`) are handled by a local `NSEvent` keyDown monitor in `EngramAppDelegate` so `NSTableView` type-ahead does not swallow them.
+- **Menu bar residency.** `MenuBarController` keeps the app running when the main window closes, refreshes feeds every 30 minutes and on wake, and reopens the main window on click.
+- **Undo & file watching.** Tome add/remove operations register `UndoManager` actions. `DirectoryWatcher` monitors `tomes/` for external changes.
 
 ## Workflow
 
