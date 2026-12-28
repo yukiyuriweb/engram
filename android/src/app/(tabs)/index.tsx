@@ -2,7 +2,7 @@ import * as Linking from 'expo-linking';
 import { useTheme } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { FeedArticle, useSync } from '@/lib/sync';
+import { FeedArticle, isArticleRead, useSync } from '@/lib/sync';
 
 function formatShortDate(iso: string): string {
   const date = new Date(iso);
@@ -36,7 +36,7 @@ export default function ArticlesScreen() {
   // Match Mac default: unread (plus rows read during this view), oldest first.
   const visibleArticles = useMemo(() => {
     return articles
-      .filter((a) => !a.read || keptReadKeys.has(articleKey(a)))
+      .filter((a) => !isArticleRead(a) || keptReadKeys.has(articleKey(a)))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
   }, [articles, keptReadKeys, articleKey]);
 
@@ -113,7 +113,7 @@ export default function ArticlesScreen() {
       const limit = Math.min(firstVisible, list.length);
       for (let i = start; i < limit; i += 1) {
         const item = list[i];
-        if (item && !item.read) {
+        if (item && !isArticleRead(item)) {
           scrolledPastKeysRef.current.add(articleKeyRef.current(item));
         }
       }
@@ -126,7 +126,7 @@ export default function ArticlesScreen() {
         scrollSettleTimerRef.current = null;
         const keys = scrolledPastKeysRef.current;
         if (keys.size === 0) return;
-        const toMark = visibleArticlesRef.current.filter((a) => !a.read && keys.has(articleKeyRef.current(a)));
+        const toMark = visibleArticlesRef.current.filter((a) => !isArticleRead(a) && keys.has(articleKeyRef.current(a)));
         keys.clear();
         if (toMark.length > 0) {
           markReadBatchRef.current(toMark, { keepInList: true });
@@ -217,7 +217,7 @@ export default function ArticlesScreen() {
             {
               backgroundColor: pressed ? colors.border : colors.card,
               borderColor: colors.border,
-              opacity: item.read ? 0.5 : 1,
+              opacity: isArticleRead(item) ? 0.5 : 1,
             },
           ]}
         >
