@@ -1,0 +1,550 @@
+import Foundation
+import WebKit
+
+struct ExtractedArticleResult: Sendable {
+    let title: String
+    let author: [String]
+    let site: String?
+    let published: String?
+    let url: String
+    let markdown: String
+    let sourceCounts: StructureCounts
+}
+
+/// Extracts article content and DOM structure counts from a `WKWebView` using `defuddle.full.js`.
+/// Downloads images into `./assets/` and compares pre-/post-conversion structures to detect missing content.
+@MainActor
+final class ArticleExtractor: NSObject, WKNavigationDelegate {
+    private static let timeoutSeconds: TimeInterval = 30
+    private static var cachedDefuddleScript: String?
+
+    private var hiddenWebView: WKWebView?
+    private var loadContinuation: CheckedContinuation<Void, Error>?
+    private var timeoutWorkItem: DispatchWorkItem?
+
+    enum ExtractionError: LocalizedError {
+        case invalidURL
+        case missingBundle
+        case timeout
+        case empty
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidURL: return String(localized: "Invalid URL.")
+            case .missingBundle: return String(localized: "Defuddle script was not found in the app bundle.")
+            case .timeout: return String(localized: "Timed out while loading the article.")
+            case .empty: return String(localized: "Couldn’t extract the article.")
+            }
+        }
+    }
+
+    /// Loads `url` in an offscreen `WKWebView` (30s timeout), extracts Markdown + DOM structure counts,
+    /// downloads images, and returns ready-to-save metadata, body, and asset bytes.
+    func fetchAndConvert(
+        url rawURL: String,
+        existingID: String? = nil,
+        savedAt: Date = Date()
+    ) async throws -> (metadata: ArticleMetadata, body: String, assets: [(fileName: String, data: Data)]) {
+        guard let normalized = URLNormalizer.normalize(rawURL),
+              let url = URL(string: normalized)
+        else { throw ExtractionError.invalidURL }
+
+        let id = existingID ?? URLNormalizer.deterministicID(for: normalized)
+
+        let extracted = try await loadAndExtract(url: url)
+        let downloaded = await Self.downloadAndRewriteImages(in: extracted.markdown, referer: url)
+        let sourceCounts = extracted.sourceCounts
+        let missing = await Task.detached(priority: .utility) {
+            let mdCounts = MarkdownStructureInspector.inspect(downloaded.markdown)
+            return StructureCounts.compare(
+                source: sourceCounts,
+                markdown: mdCounts,
+                failedImageCount: downloaded.failedCount
+            )
+        }.value
+        let status: ConversionStatus = missing.isEmpty ? .ok : .partial
+
+        let host = URL(string: extracted.url)?.host ?? url.host
+        let site = (extracted.site?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? host
+
+        let metadata = ArticleMetadata(
+            id: id,
+            title: extracted.title.trimmingCharacters(in: .whitespacesAndNewlines),
+            url: extracted.url.isEmpty ? rawURL : extracted.url,
+            author: extracted.author,
+            site: site,
+            published: extracted.published.flatMap(Self.normalizePublishedDate),
+            saved: savedAt,
+            conversion: status,
+            missing: missing
+        )
+        return (metadata, downloaded.markdown, downloaded.assets)
+    }
+
+    /// Builds a minimal failed metadata record when fetching fails on initial save.
+    static func makeFailedRecord(url rawURL: String, error: Error, savedAt: Date = Date()) -> (ArticleMetadata, String) {
+        let normalized = URLNormalizer.normalize(rawURL) ?? rawURL
+        let id = URLNormalizer.deterministicID(for: normalized)
+        let host = URL(string: rawURL)?.host
+        let metadata = ArticleMetadata(
+            id: id,
+            title: "",
+            url: rawURL,
+            author: [],
+            site: host,
+            published: nil,
+            saved: savedAt,
+            conversion: .failed,
+            missing: [error.localizedDescription]
+        )
+        return (metadata, "")
+    }
+
+    private func loadAndExtract(url: URL) async throws -> ExtractedArticleResult {
+        let webView = makeHiddenWebView()
+        hiddenWebView = webView
+        defer {
+            cancelPendingLoad()
+            webView.stopLoading()
+            webView.navigationDelegate = nil
+            hiddenWebView = nil
+        }
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            self.loadContinuation = continuation
+            let timeout = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.finishLoad(with: .failure(ExtractionError.timeout))
+                }
+            }
+            self.timeoutWorkItem = timeout
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeoutSeconds, execute: timeout)
+            webView.load(URLRequest(url: url, timeoutInterval: Self.timeoutSeconds))
+        }
+
+        return try await Self.extract(from: webView)
+    }
+
+    /// Extracts Markdown and pre-conversion DOM structure counts from an already-loaded `WKWebView`.
+    static func extract(from webView: WKWebView) async throws -> ExtractedArticleResult {
+        let defuddleJS = try loadDefuddleScript()
+        let loaded = try await webView.evaluateJavaScript(
+            "typeof globalThis.Defuddle === 'function'",
+            in: nil,
+            contentWorld: .defaultClient
+        ) as? Bool
+        if loaded != true {
+            _ = try await webView.evaluateJavaScript(defuddleJS, in: nil, contentWorld: .defaultClient)
+        }
+
+        let raw = try await webView.callAsyncJavaScript(
+            extractScript,
+            arguments: [:],
+            in: nil,
+            contentWorld: .defaultClient
+        )
+        guard let jsonString = raw as? String, let data = jsonString.data(using: .utf8) else {
+            throw ExtractionError.empty
+        }
+        let payload = try JSONDecoder().decode(RawExtractionPayload.self, from: data)
+        let authors = parseAuthors(payload.author)
+        let counts = StructureCounts(
+            headings: payload.counts.headings,
+            codeBlocks: payload.counts.codeBlocks,
+            codeContents: payload.counts.codeContents,
+            images: payload.counts.images,
+            tables: payload.counts.tables,
+            math: payload.counts.math,
+            embeds: payload.counts.embeds
+        )
+        return ExtractedArticleResult(
+            title: payload.title,
+            author: authors,
+            site: payload.site.isEmpty ? nil : payload.site,
+            published: payload.published.isEmpty ? nil : payload.published,
+            url: payload.url,
+            markdown: payload.content,
+            sourceCounts: counts
+        )
+    }
+
+    private struct RawExtractionPayload: Decodable {
+        struct RawCounts: Decodable {
+            let headings: Int
+            let codeBlocks: Int
+            let codeContents: [String]
+            let images: Int
+            let tables: Int
+            let math: Int
+            let embeds: Int
+        }
+
+        let title: String
+        let author: String
+        let published: String
+        let site: String
+        let url: String
+        let content: String
+        let counts: RawCounts
+    }
+
+    nonisolated static let extractScript = """
+        // Replace Zenn link card iframes with plain Markdown links using their `data-content` URL.
+        const restoredIframes = [];
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/card']")) {
+          const encoded = iframe.getAttribute("data-content") || "";
+          let targetURL = "";
+          try { targetURL = decodeURIComponent(encoded); } catch {}
+          if (!targetURL || !/^https?:\\/\\//i.test(targetURL)) continue;
+          const link = document.createElement("a");
+          link.href = targetURL;
+          link.textContent = targetURL;
+          const parent = iframe.parentNode;
+          if (parent) {
+            const p = document.createElement("p");
+            p.appendChild(link);
+            parent.insertBefore(p, iframe);
+            iframe.style.display = "none";
+            restoredIframes.push({ placeholder: p, iframe });
+          }
+        }
+
+        // Replace Zenn Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/mermaid']")) {
+          const encoded = iframe.getAttribute("data-content") || "";
+          let source = "";
+          try { source = decodeURIComponent(encoded); } catch {}
+          if (!source) continue;
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          code.className = "language-mermaid";
+          code.textContent = source;
+          pre.appendChild(code);
+          const parent = iframe.parentNode;
+          if (parent) {
+            parent.insertBefore(pre, iframe);
+            iframe.style.display = "none";
+            restoredIframes.push({ placeholder: pre, iframe });
+          }
+        }
+
+        // Replace Qiita Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
+        for (const iframe of document.querySelectorAll("iframe[src*='qiita.com/embed-contents/mermaid']")) {
+          const raw = iframe.getAttribute("data-content") || "";
+          let source = "";
+          try { source = JSON.parse(raw).data || ""; } catch {}
+          if (!source) continue;
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          code.className = "language-mermaid";
+          code.textContent = source;
+          pre.appendChild(code);
+          const parent = iframe.parentNode;
+          if (parent) {
+            parent.insertBefore(pre, iframe);
+            iframe.style.display = "none";
+            restoredIframes.push({ placeholder: pre, iframe });
+          }
+        }
+
+        const root =
+          document.querySelector(".znc") ||
+          document.querySelector(".it-MdContent") ||
+          document.querySelector(".note-common-styles__textnote-body") ||
+          document.querySelector("article, main, [role='main']") ||
+          document.body;
+
+        const isChrome = (el) => Boolean(el.closest("header, footer, nav, aside, [role='complementary'], [id*='discussion'], [class*='discussion']"));
+
+        // Ensure collapsed <details> remain expanded in the extracted output.
+        const reopenedDetails = [];
+        for (const details of document.querySelectorAll("details")) {
+          if (!details.hasAttribute("open")) {
+            details.setAttribute("open", "");
+            reopenedDetails.push(details);
+          }
+        }
+
+        // Convert Zenn / Qiita callout boxes into placeholder blockquotes preserving alert kind.
+        const restoredCallouts = [];
+        for (const el of document.querySelectorAll("aside.msg, .note[class*='note-']")) {
+          const isWarn = el.classList.contains("alert") || el.classList.contains("note-warn") || el.classList.contains("note-alert");
+          const kind = isWarn ? "WARNING" : "NOTE";
+          const marker = document.createElement("p");
+          marker.textContent = `[!${kind}]`;
+          el.prepend(marker);
+          restoredCallouts.push(marker);
+        }
+
+        // Collect pre-conversion structure counts from the article body root, excluding site chrome
+        // and tiny avatar/UI icons. Exclude h1 elements because Defuddle promotes the article title to frontmatter.
+        const headings = Array.from(root.querySelectorAll("h2, h3, h4, h5, h6"))
+          .filter((el) => !isChrome(el) && (el.textContent || "").trim().length > 0).length;
+        const preElements = Array.from(root.querySelectorAll("pre")).filter((el) => !isChrome(el));
+        const codeContents = preElements.map((pre) => {
+          const code = pre.querySelector("code") || pre;
+          return (code.textContent || "").replace(/\\r\\n/g, "\\n").replace(/\\r/g, "\\n");
+        });
+        const isUIImage = (img, src) => {
+          if (/\\/avatar\\//i.test(src) || /images\\/drawing\\/discussion\\.png/i.test(src)) return true;
+          if (/emptyImg/i.test(img.className || "")) return true;
+          return false;
+        };
+        const images = Array.from(root.querySelectorAll("img")).filter((img) => {
+          if (isChrome(img)) return false;
+          const src = img.getAttribute("data-src") || img.getAttribute("src") || "";
+          if (!src || src.startsWith("data:") || isUIImage(img, src)) return false;
+          const w = img.naturalWidth || Number(img.getAttribute("width")) || 0;
+          const h = img.naturalHeight || Number(img.getAttribute("height")) || 0;
+          if ((w > 0 && w <= 48) || (h > 0 && h <= 48)) return false;
+          // Exclude decorative SVGs and images inside hidden elements.
+          if (src.toLowerCase().endsWith(".svg") && w <= 120) return false;
+          const rect = img.getBoundingClientRect();
+          if (rect.width > 0 && rect.height > 0 && (rect.width <= 48 || rect.height <= 48)) return false;
+          return true;
+        }).length;
+        const tables = Array.from(root.querySelectorAll("table")).filter((el) => !isChrome(el)).length;
+        const math = Array.from(root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']"))
+          .filter((el) => !isChrome(el)).length;
+        const tweetEmbeds = Array.from(root.querySelectorAll("blockquote.twitter-tweet, iframe[src*='platform.twitter.com']"))
+          .filter((el) => !isChrome(el)).length;
+        const ytEmbeds = Array.from(root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']"))
+          .filter((el) => !isChrome(el)).length;
+        const embeds = tweetEmbeds + ytEmbeds;
+
+        // Collect structured tweet & YouTube fallbacks so standalone URLs survive conversion.
+        const embedNotes = [];
+        for (const bq of root.querySelectorAll("blockquote.twitter-tweet")) {
+          const links = Array.from(bq.querySelectorAll("a[href]"));
+          const statusLink = links.reverse().find((a) => /\\/(twitter|x)\\.com\\/[^/]+\\/status\\/\\d+/i.test(a.href));
+          const url = statusLink ? statusLink.href : "";
+          const text = (bq.querySelector("p")?.textContent || bq.textContent || "").trim();
+          if (url) {
+            embedNotes.push({ type: "tweet", url, text });
+          }
+        }
+        for (const iframe of root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']")) {
+          const src = iframe.getAttribute("src") || "";
+          const match = src.match(/(?:embed\\/|youtu\\.be\\/)([A-Za-z0-9_-]{6,})/);
+          if (match) {
+            const watchURL = `https://www.youtube.com/watch?v=${match[1]}`;
+            const title = iframe.getAttribute("title") || "YouTube";
+            embedNotes.push({ type: "youtube", url: watchURL, text: title });
+          }
+        }
+
+        try {
+          const defuddle = new Defuddle(document, {
+            url: location.href,
+            markdown: true,
+            useAsync: true
+          });
+          const result = await defuddle.parseAsync();
+          let content = result.content || "";
+
+          // Ensure every detected embed has a standalone URL line in the resulting Markdown.
+          for (const embed of embedNotes) {
+            if (!content.includes(embed.url)) {
+              if (embed.type === "tweet") {
+                const quote = embed.text ? embed.text.split("\\n").map((l) => `> ${l}`).join("\\n") + "\\n" : "";
+                content += `\\n\\n${quote}>\\n> ${embed.url}\\n`;
+              } else {
+                content += `\\n\\n[${embed.text}](${embed.url})\\n\\n${embed.url}\\n`;
+              }
+            }
+          }
+
+          return JSON.stringify({
+            title: result.title || document.title || "",
+            author: result.author || "",
+            published: result.published || "",
+            site: result.site || "",
+            url: location.href,
+            content,
+            counts: {
+              headings,
+              codeBlocks: preElements.length,
+              codeContents,
+              images,
+              tables,
+              math,
+              embeds
+            }
+          });
+        } finally {
+          for (const d of reopenedDetails) d.removeAttribute("open");
+          for (const m of restoredCallouts) m.remove();
+          for (const r of restoredIframes) {
+            r.placeholder.remove();
+            r.iframe.style.display = "";
+          }
+        }
+        """
+
+    private static func loadDefuddleScript() throws -> String {
+        if let cached = cachedDefuddleScript { return cached }
+        guard let url = Bundle.main.url(forResource: "defuddle.full", withExtension: "js"),
+              let script = try? String(contentsOf: url, encoding: .utf8)
+        else {
+            throw ExtractionError.missingBundle
+        }
+        cachedDefuddleScript = script
+        return script
+    }
+
+    private func makeHiddenWebView() -> WKWebView {
+        let config = WKWebViewConfiguration()
+        let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1280, height: 800), configuration: config)
+        webView.navigationDelegate = self
+        return webView
+    }
+
+    private func finishLoad(with result: Result<Void, Error>) {
+        timeoutWorkItem?.cancel()
+        timeoutWorkItem = nil
+        guard let continuation = loadContinuation else { return }
+        loadContinuation = nil
+        continuation.resume(with: result)
+    }
+
+    private func cancelPendingLoad() {
+        timeoutWorkItem?.cancel()
+        timeoutWorkItem = nil
+        if let continuation = loadContinuation {
+            loadContinuation = nil
+            continuation.resume(throwing: CancellationError())
+        }
+    }
+
+    // MARK: WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === hiddenWebView else { return }
+        finishLoad(with: .success(()))
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === hiddenWebView else { return }
+        finishLoad(with: .failure(error))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === hiddenWebView else { return }
+        finishLoad(with: .failure(error))
+    }
+
+    // MARK: Image Download
+
+    private struct ImageRewriteResult: Sendable {
+        let markdown: String
+        let assets: [(fileName: String, data: Data)]
+        let failedCount: Int
+    }
+
+    private nonisolated static func downloadAndRewriteImages(in markdown: String, referer: URL) async -> ImageRewriteResult {
+        let matches = MarkdownImageRewriter.findImages(in: markdown)
+        guard !matches.isEmpty else { return ImageRewriteResult(markdown: markdown, assets: [], failedCount: 0) }
+
+        var uniqueURLs: [String] = []
+        var seen = Set<String>()
+        for match in matches where seen.insert(match.url).inserted {
+            uniqueURLs.append(match.url)
+        }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+
+        var results: [String: (Data, String)] = [:]
+        var failedCount = 0
+        await withTaskGroup(of: (String, (Data, String)?).self) { group in
+            for urlString in uniqueURLs {
+                group.addTask {
+                    let fetched = await fetchImage(urlString: urlString, referer: referer, session: session)
+                    return (urlString, fetched)
+                }
+            }
+            for await (urlString, value) in group {
+                if let value { results[urlString] = value }
+                else { failedCount += 1 }
+            }
+        }
+
+        var assets: [(fileName: String, data: Data)] = []
+        var urlToFileName: [String: String] = [:]
+        for (index, urlString) in uniqueURLs.enumerated() {
+            guard let (data, ext) = results[urlString] else { continue }
+            let fileName = String(format: "%02d.%@", index + 1, ext)
+            assets.append((fileName: fileName, data: data))
+            urlToFileName[urlString] = fileName
+        }
+
+        var replacements: [(Range<String.Index>, String)] = []
+        for match in matches {
+            if let fileName = urlToFileName[match.url] {
+                replacements.append((match.range, "![\(match.alt)](./assets/\(fileName))"))
+            }
+        }
+
+        let rewritten = MarkdownImageRewriter.rewrite(markdown, replacements: replacements)
+        return ImageRewriteResult(markdown: rewritten, assets: assets, failedCount: failedCount)
+    }
+
+    private nonisolated static func fetchImage(urlString: String, referer: URL, session: URLSession) async -> (Data, String)? {
+        guard let url = URL(string: urlString) else { return nil }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.setValue(referer.absoluteString, forHTTPHeaderField: "Referer")
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+                  !data.isEmpty, data.count <= 25 * 1024 * 1024
+            else { return nil }
+            let mime = http.mimeType?.lowercased() ?? ""
+            guard !mime.hasPrefix("text/html") else { return nil }
+            guard let ext = detectImageExtension(data: data, mimeType: mime, url: url) else { return nil }
+            return (data, ext)
+        } catch {
+            return nil
+        }
+    }
+
+    private nonisolated static func detectImageExtension(data: Data, mimeType: String, url: URL) -> String? {
+        let bytes = [UInt8](data.prefix(16))
+        if bytes.count >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 { return "png" }
+        if bytes.count >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF { return "jpg" }
+        if bytes.count >= 6 && bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38 { return "gif" }
+        if bytes.count >= 12 && bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46
+            && bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50 { return "webp" }
+        if bytes.count >= 12 && bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70 {
+            let brand = String(bytes: bytes[8..<12], encoding: .ascii)?.lowercased() ?? ""
+            if brand == "avif" || brand == "avis" { return "avif" }
+        }
+        switch mimeType {
+        case "image/png": return "png"
+        case "image/jpeg", "image/jpg": return "jpg"
+        case "image/gif": return "gif"
+        case "image/webp": return "webp"
+        case "image/svg+xml": return "svg"
+        case "image/avif": return "avif"
+        default: break
+        }
+        let ext = url.pathExtension.lowercased()
+        let known: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
+        if known.contains(ext) { return ext == "jpeg" ? "jpg" : ext }
+        return nil
+    }
+
+    private nonisolated static func parseAuthors(_ raw: String) -> [String] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private nonisolated static func normalizePublishedDate(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let match = trimmed.range(of: #"^\d{4}-\d{2}-\d{2}"#, options: .regularExpression) {
+            return String(trimmed[match])
+        }
+        return nil
+    }
+}
