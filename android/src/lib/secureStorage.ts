@@ -8,14 +8,15 @@ export function getSecretSync(key: string): string | null {
   }
 }
 
-export function setSecretSync(key: string, value: string): void {
+export function setSecretSync(key: string, value: string): boolean {
   try {
     if (value) {
       SecureStore.setItem(key, value);
     } else {
-      void SecureStore.deleteItemAsync(key);
+      void SecureStore.deleteItemAsync(key).catch(() => {});
     }
+    return true;
   } catch {
-    // Ignore secure store errors in unsupported environments.
+    return false;
   }
 }

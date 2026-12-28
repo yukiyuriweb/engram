@@ -61,8 +61,7 @@ function readConfig(): PairingConfig | null {
   const token = secretToken ?? stored.token ?? '';
   if (!token) return null;
   // Migrate legacy plaintext token into SecureStore on first read.
-  if (!secretToken && stored.token) {
-    setSecretSync(TOKEN_KEY, stored.token);
+  if (!secretToken && stored.token && setSecretSync(TOKEN_KEY, stored.token)) {
     writeJSON(CONFIG_KEY, { serverURL: stored.serverURL });
   }
   return { serverURL: stored.serverURL, token };
