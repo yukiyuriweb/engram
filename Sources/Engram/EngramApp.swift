@@ -259,6 +259,11 @@ private struct EngramCommands: Commands {
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
 
+            Button(String(localized: "Open Folder…")) {
+                store.onShowFolderImporter?()
+            }
+            .keyboardShortcut("o", modifiers: [.command, .shift])
+
             Divider()
 
             Button(String(localized: "Add Feed…")) {

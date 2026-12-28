@@ -9,6 +9,9 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
 
     var assetsDirectory: URL?
     var expectedArticleID: String?
+    /// When set (for local folder Markdown browsing), allows resolving relative image subdirectories
+    /// strictly within this root directory.
+    var allowedRootURL: URL?
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url,
@@ -23,17 +26,38 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        let name = url.lastPathComponent
         let ext = url.pathExtension.lowercased()
-        guard !name.isEmpty, !name.contains(".."), !name.contains("/"), Self.allowedExtensions.contains(ext) else {
+        guard Self.allowedExtensions.contains(ext) else {
             urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
             return
         }
 
-        let fileURL = assetsDir.appendingPathComponent(name).standardizedFileURL
-        guard fileURL.path.hasPrefix(assetsDir.standardizedFileURL.path + "/") else {
-            urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
-            return
+        let fileURL: URL
+        if let allowedRootURL {
+            let relPath = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !relPath.isEmpty, !relPath.split(separator: "/").contains("..") else {
+                urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+                return
+            }
+            let rootResolved = allowedRootURL.standardizedFileURL.resolvingSymlinksInPath()
+            let candidate = assetsDir.appendingPathComponent(relPath).standardizedFileURL.resolvingSymlinksInPath()
+            guard candidate.path.hasPrefix(rootResolved.path + "/") else {
+                urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+                return
+            }
+            fileURL = candidate
+        } else {
+            let name = url.lastPathComponent
+            guard !name.isEmpty, !name.contains(".."), !name.contains("/") else {
+                urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+                return
+            }
+            let candidate = assetsDir.appendingPathComponent(name).standardizedFileURL
+            guard candidate.path.hasPrefix(assetsDir.standardizedFileURL.path + "/") else {
+                urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+                return
+            }
+            fileURL = candidate
         }
 
         guard let data = try? Data(contentsOf: fileURL) else {
@@ -121,6 +145,7 @@ struct ArticleWebView: NSViewRepresentable {
     let article: SavedArticleBundle
     let fontSize: Double
     let initialScroll: Double
+    var localFolderRoot: URL? = nil
     let onScrollChange: (Double) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -150,21 +175,33 @@ struct ArticleWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.onScrollChange = onScrollChange
-        context.coordinator.schemeHandler?.assetsDirectory = article.assetsURL
+        if let localFolderRoot {
+            context.coordinator.schemeHandler?.assetsDirectory = article.folderURL
+            context.coordinator.schemeHandler?.allowedRootURL = localFolderRoot
+        } else {
+            context.coordinator.schemeHandler?.assetsDirectory = article.assetsURL
+            context.coordinator.schemeHandler?.allowedRootURL = nil
+        }
         context.coordinator.schemeHandler?.expectedArticleID = article.id
 
         if context.coordinator.loadedArticleID != article.id || context.coordinator.loadedBody != article.body {
             context.coordinator.loadedArticleID = article.id
             context.coordinator.loadedBody = article.body
             context.coordinator.pendingScroll = initialScroll > 0.02 && initialScroll < 0.98 ? initialScroll : nil
-            let cardsURL = article.assetsURL.appendingPathComponent("cards.json")
-            let linkCards = (try? Data(contentsOf: cardsURL))
-                .flatMap { try? JSONDecoder().decode([String: LinkCardInfo].self, from: $0) } ?? [:]
+            let linkCards: [String: LinkCardInfo]
+            if localFolderRoot == nil {
+                let cardsURL = article.assetsURL.appendingPathComponent("cards.json")
+                linkCards = (try? Data(contentsOf: cardsURL))
+                    .flatMap { try? JSONDecoder().decode([String: LinkCardInfo].self, from: $0) } ?? [:]
+            } else {
+                linkCards = [:]
+            }
             let html = MarkdownHTMLRenderer.renderDocument(
                 metadata: article.metadata,
                 markdown: article.body,
                 fontSize: fontSize,
-                linkCards: linkCards
+                linkCards: linkCards,
+                allowRelativeAssets: localFolderRoot != nil
             )
             // A non-nil HTTPS baseURL ensures WKWebView sends a Referer header for YouTube embeds (avoiding Error 153).
             webView.loadHTMLString(html, baseURL: URL(string: "https://engram.local/"))

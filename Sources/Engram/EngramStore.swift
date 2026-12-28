@@ -8,12 +8,18 @@ enum SidebarSelection: Hashable {
     case tome(String)
     case allFeeds
     case feed(String)
+    case folder(String)
 
     var isFeedScope: Bool {
         switch self {
         case .allFeeds, .feed: return true
-        case .allArticles, .tome: return false
+        case .allArticles, .tome, .folder: return false
         }
+    }
+
+    var isFolderScope: Bool {
+        if case .folder = self { return true }
+        return false
     }
 }
 
@@ -114,12 +120,39 @@ final class EngramStore: ObservableObject {
     @Published private(set) var syncServerError: String?
 
     var onShowSyncPairingSheet: (() -> Void)?
+    var onShowFolderImporter: (() -> Void)?
     private var syncServer: LocalSyncServer?
+    /// User-added read-only local Markdown folders (stored as absolute paths in UserDefaults).
+    @Published var localFolders: [String] = UserDefaults.standard.stringArray(forKey: "localFolders") ?? [] {
+        didSet {
+            UserDefaults.standard.set(localFolders, forKey: "localFolders")
+        }
+    }
+    @Published private(set) var folderFiles: [LocalMarkdownFile] = []
+    @Published private(set) var isScanningFolder = false
+    @Published var selectedFolderFileID: String? {
+        didSet {
+            if let id = selectedFolderFileID,
+               let file = folderFiles.first(where: { $0.id == id })
+            {
+                selectedFolderBundle = LocalFolderScanner.loadArticleBundle(from: file)
+            } else {
+                selectedFolderBundle = nil
+            }
+        }
+    }
+    @Published private(set) var selectedFolderBundle: SavedArticleBundle?
     @Published var sidebarSelection: SidebarSelection? = .allArticles {
         didSet {
             if sidebarSelection != oldValue {
                 keptReadFeedKeys.removeAll()
                 manuallyUnreadFeedKeys.removeAll()
+                if case .folder(let path) = sidebarSelection {
+                    refreshLocalFolder(path: path)
+                } else {
+                    folderFiles = []
+                    selectedFolderFileID = nil
+                }
             }
         }
     }
@@ -796,6 +829,66 @@ final class EngramStore: ObservableObject {
             list.reverse()
         }
         return list
+    }
+
+    var visibleFolderFiles: [LocalMarkdownFile] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return folderFiles }
+        return folderFiles.filter {
+            $0.title.localizedCaseInsensitiveContains(q)
+                || $0.relativePath.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    var selectedFolderFile: LocalMarkdownFile? {
+        guard let selectedFolderFileID else { return nil }
+        return folderFiles.first { $0.id == selectedFolderFileID }
+    }
+
+    func addLocalFolder(_ url: URL) {
+        let path = url.standardizedFileURL.path
+        if !localFolders.contains(path) {
+            localFolders.append(path)
+        }
+        sidebarSelection = .folder(path)
+        refreshLocalFolder(path: path)
+    }
+
+    func removeLocalFolder(_ path: String) {
+        localFolders.removeAll { $0 == path }
+        if case .folder(let current) = sidebarSelection, current == path {
+            sidebarSelection = .allArticles
+        }
+    }
+
+    func refreshLocalFolder(path: String? = nil) {
+        let targetPath: String?
+        if let path {
+            targetPath = path
+        } else if case .folder(let current) = sidebarSelection {
+            targetPath = current
+        } else {
+            targetPath = nil
+        }
+        guard let targetPath else { return }
+        let url = URL(fileURLWithPath: targetPath, isDirectory: true)
+        isScanningFolder = true
+        Task.detached(priority: .userInitiated) {
+            let scanned = LocalFolderScanner.scan(folderURL: url)
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.isScanningFolder = false
+                guard case .folder(let current) = self.sidebarSelection, current == targetPath else { return }
+                self.folderFiles = scanned
+                if let selected = self.selectedFolderFileID,
+                   let updated = scanned.first(where: { $0.id == selected })
+                {
+                    self.selectedFolderBundle = LocalFolderScanner.loadArticleBundle(from: updated)
+                } else {
+                    self.selectedFolderFileID = nil
+                }
+            }
+        }
     }
 
     var selectedFeedArticle: FeedArticle? {
