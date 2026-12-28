@@ -53,6 +53,7 @@ export default function ArticlesScreen() {
   const scrollStartIndexRef = useRef<number | null>(null);
   const scrolledPastKeysRef = useRef<Set<string>>(new Set());
   const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollEndGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const resetScrollTracking = useCallback(() => {
     scrollStartIndexRef.current = null;
@@ -61,6 +62,20 @@ export default function ArticlesScreen() {
       clearTimeout(scrollSettleTimerRef.current);
       scrollSettleTimerRef.current = null;
     }
+    if (scrollEndGraceTimerRef.current) {
+      clearTimeout(scrollEndGraceTimerRef.current);
+      scrollEndGraceTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleScrollStartClear = useCallback(() => {
+    if (scrollEndGraceTimerRef.current) {
+      clearTimeout(scrollEndGraceTimerRef.current);
+    }
+    scrollEndGraceTimerRef.current = setTimeout(() => {
+      scrollEndGraceTimerRef.current = null;
+      scrollStartIndexRef.current = null;
+    }, 250);
   }, []);
 
   useEffect(() => {
@@ -71,6 +86,9 @@ export default function ArticlesScreen() {
     return () => {
       if (scrollSettleTimerRef.current) {
         clearTimeout(scrollSettleTimerRef.current);
+      }
+      if (scrollEndGraceTimerRef.current) {
+        clearTimeout(scrollEndGraceTimerRef.current);
       }
     };
   }, []);
@@ -157,7 +175,19 @@ export default function ArticlesScreen() {
       keyExtractor={(item) => articleKey(item)}
       refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={handleRefresh} />}
       onScrollBeginDrag={() => {
+        if (scrollEndGraceTimerRef.current) {
+          clearTimeout(scrollEndGraceTimerRef.current);
+          scrollEndGraceTimerRef.current = null;
+        }
         scrollStartIndexRef.current = currentFirstIndexRef.current;
+      }}
+      onScrollEndDrag={(event) => {
+        if ((event.nativeEvent.velocity?.y ?? 0) === 0) {
+          scheduleScrollStartClear();
+        }
+      }}
+      onMomentumScrollEnd={() => {
+        scheduleScrollStartClear();
       }}
       viewabilityConfig={viewabilityConfig}
       onViewableItemsChanged={onViewableItemsChanged}

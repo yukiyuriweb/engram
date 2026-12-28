@@ -471,7 +471,7 @@ struct ContentView: View {
         .background(
             ScrollPastReadObserver(
                 articles: store.visibleFeedArticles,
-                scopeKey: "\(String(describing: store.sidebarSelection))|\(store.feedUnreadOnly)|\(store.articlesOldestFirst)|\(store.searchQuery)"
+                scopeKey: "\(String(describing: store.sidebarSelection))|\(store.feedUnreadOnly)|\(store.articlesOldestFirst)|\(store.searchQuery)|\(store.isRefreshingFeeds)"
             ) { keys in
                 _ = store.markFeedArticlesRead(keys: keys, keepInList: true)
             }
