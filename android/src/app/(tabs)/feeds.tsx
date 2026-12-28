@@ -5,7 +5,7 @@ import { useSync } from '@/lib/sync';
 
 export default function FeedsScreen() {
   const { colors } = useTheme();
-  const { feeds, articles, isSyncing, syncNow } = useSync();
+  const { feeds, articles, isSyncing, lastError, syncNow } = useSync();
 
   const unreadByFeed = useMemo(() => {
     const counts = new Map<string, number>();
@@ -27,6 +27,13 @@ export default function FeedsScreen() {
       data={sortedFeeds}
       keyExtractor={(item) => item.url}
       refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />}
+      ListHeaderComponent={
+        lastError ? (
+          <View style={styles.errorWrap}>
+            <Text style={styles.errorText}>{lastError}</Text>
+          </View>
+        ) : undefined
+      }
       ListEmptyComponent={
         <View style={styles.empty}>
           <Text style={[styles.emptyTitle, { color: colors.text }]}>フィードがありません</Text>
@@ -75,4 +82,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   badgeText: { color: '#fff', fontSize: 12, fontWeight: '700' },
+  errorWrap: { paddingHorizontal: 14, paddingVertical: 8 },
+  errorText: { fontSize: 13, color: '#d93025' },
 });

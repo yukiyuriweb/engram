@@ -175,16 +175,20 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         }
         const data = (await resp.json()) as { feeds: Feed[]; articles: FeedArticle[] };
         const pendingSet = new Set(pendingRef.current);
-        const mergedArticles = data.articles.map((a) =>
-          pendingSet.has(articleKey(a)) ? { ...a, read: true } : a
-        );
-        const nextSnapshot: CachedSnapshot = {
-          feeds: data.feeds,
-          articles: mergedArticles,
-          syncedAt: new Date().toISOString(),
-        };
-        setSnapshot(nextSnapshot);
-        writeJSON(CACHE_KEY, nextSnapshot);
+        setSnapshot((prev) => {
+          const locallyRead = new Set(prev.articles.filter((a) => a.read).map((a) => articleKey(a)));
+          const mergedArticles = data.articles.map((a) => {
+            const key = articleKey(a);
+            return a.read || pendingSet.has(key) || locallyRead.has(key) ? { ...a, read: true } : a;
+          });
+          const nextSnapshot: CachedSnapshot = {
+            feeds: data.feeds,
+            articles: mergedArticles,
+            syncedAt: new Date().toISOString(),
+          };
+          writeJSON(CACHE_KEY, nextSnapshot);
+          return nextSnapshot;
+        });
         return true;
       } catch (error) {
         setLastError(error instanceof Error ? error.message : String(error));

@@ -33,6 +33,16 @@ export default function SettingsScreen() {
       Alert.alert('入力エラー', 'サーバー URL とトークンを入力してください。');
       return;
     }
+    try {
+      const parsed = new URL(cleanURL);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        Alert.alert('入力エラー', 'サーバー URL は http:// または https:// で始めてください。');
+        return;
+      }
+    } catch {
+      Alert.alert('入力エラー', 'サーバー URL の形式が不正です。');
+      return;
+    }
     const candidate = { serverURL: cleanURL, token: cleanToken };
     const reachable = await pingServer(candidate);
     if (!reachable) {

@@ -28,7 +28,6 @@ export default function ArticlesScreen() {
   }, [articles]);
 
   const openArticle = (item: FeedArticle) => {
-    markRead(item);
     try {
       const parsed = new URL(item.link);
       if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
@@ -39,6 +38,7 @@ export default function ArticlesScreen() {
       Alert.alert('リンクを開けませんでした', '記事の URL が不正です。');
       return;
     }
+    markRead(item);
     void Linking.openURL(item.link).catch(() => {
       Alert.alert('リンクを開けませんでした', item.link);
     });
