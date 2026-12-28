@@ -7,18 +7,36 @@ import WebKit
 @MainActor
 final class LiveFeedWebViewHolder: ObservableObject {
     weak var webView: WKWebView?
+    var isEditingText = false
 }
 
 struct FeedWebView: NSViewRepresentable {
+    private static let focusTrackerScript = """
+    (() => {
+      const isEditable = (el) => {
+        if (!el) return false;
+        const tag = (el.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+        return !!el.isContentEditable;
+      };
+      const report = () => {
+        window.webkit?.messageHandlers?.engramFocus?.postMessage(isEditable(document.activeElement));
+      };
+      document.addEventListener("focusin", report, true);
+      document.addEventListener("focusout", () => setTimeout(report, 0), true);
+    })();
+    """
+
     let urlString: String
     @ObservedObject var holder: LiveFeedWebViewHolder
 
     func makeCoordinator() -> Coordinator {
-        Coordinator()
+        Coordinator(holder: holder)
     }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.userContentController.add(context.coordinator, name: "engramFocus")
         Self.installArticleOnlyScript(on: config.userContentController)
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -43,6 +61,13 @@ struct FeedWebView: NSViewRepresentable {
                 in: .defaultClient
             )
         )
+        controller.addUserScript(
+            WKUserScript(
+                source: focusTrackerScript,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: false
+            )
+        )
     }
 
     @MainActor
@@ -59,12 +84,26 @@ struct FeedWebView: NSViewRepresentable {
         holder.webView = webView
         if context.coordinator.loadedURL != urlString, let url = URL(string: urlString) {
             context.coordinator.loadedURL = urlString
+            holder.isEditingText = false
             webView.load(URLRequest(url: url))
         }
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var loadedURL: String?
+        weak var holder: LiveFeedWebViewHolder?
+
+        init(holder: LiveFeedWebViewHolder) {
+            self.holder = holder
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "engramFocus", let editing = message.body as? Bool {
+                Task { @MainActor in
+                    holder?.isEditingText = editing
+                }
+            }
+        }
 
         func webView(
             _ webView: WKWebView,

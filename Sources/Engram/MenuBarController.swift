@@ -17,6 +17,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var iconTone: StatusIconTone?
     private var unreadCount = 0
     private var refreshTimer: Timer?
+    private var wakeObserver: NSObjectProtocol?
     private var cancellables: Set<AnyCancellable> = []
 
     private let unreadCountItem = NSMenuItem(
@@ -97,12 +98,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.refreshFeeds() }
         }
-        NSWorkspace.shared.notificationCenter.addObserver(
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.refreshFeeds() }
+        }
+    }
+
+    deinit {
+        refreshTimer?.invalidate()
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
         }
     }
 

@@ -30,10 +30,13 @@ enum ArticleBundleStore {
             options: [.skipsHiddenFiles]
         ) else { return nil }
 
-        let marker = "_\(id)_"
+        let escapedID = NSRegularExpression.escapedPattern(for: id)
+        let pattern = #"^\d{4}-\d{2}-\d{2}_"# + escapedID + #"_"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         for case let url as URL in enumerator {
             guard url.pathComponents.count >= base.pathComponents.count + 3 else { continue }
-            if url.lastPathComponent.contains(marker) {
+            let name = url.lastPathComponent
+            if regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil {
                 let indexURL = url.appendingPathComponent("index.md")
                 if fm.fileExists(atPath: indexURL.path) {
                     return url

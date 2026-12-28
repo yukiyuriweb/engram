@@ -57,6 +57,13 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
               !(window.firstResponder is NSTextView)
         else { return false }
 
+        if let client = window.firstResponder as? NSTextInputClient, client.hasMarkedText() {
+            return false
+        }
+        if store.isEditingTextInWebView?() == true {
+            return false
+        }
+
         let relevantModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard relevantModifiers.isEmpty else { return false }
 

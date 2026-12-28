@@ -66,6 +66,7 @@ final class FeedParser: NSObject, XMLParserDelegate {
         }
         switch name {
         case "item", "entry":
+            excerptSource = nil
             item = ParsedItem(id: attributes["about"] ?? "")
         case "link":
             if item != nil, attributes["rel"] == "enclosure", let href = attributes["href"],
@@ -293,6 +294,9 @@ enum Fetcher {
     }
 
     private static func load(_ url: URL) async throws -> (Data, URL) {
+        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            throw FeedError.notFound
+        }
         let request = URLRequest(url: url, timeoutInterval: 30)
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

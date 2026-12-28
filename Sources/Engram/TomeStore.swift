@@ -95,7 +95,7 @@ enum TomeStore {
             "created: \(created)",
         ]
         if let cal = sourceCalendarURL?.trimmingCharacters(in: .whitespacesAndNewlines), !cal.isEmpty {
-            lines.append("source_calendar: \(cal)")
+            lines.append("source_calendar: \"\(escapeYAML(cal))\"")
         }
         lines.append("---")
         let content = lines.joined(separator: "\n") + "\n\n"
@@ -111,7 +111,7 @@ enum TomeStore {
 
         let current = try String(contentsOf: tome.fileURL, encoding: .utf8)
         var lines = current.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
-        let calLine = "source_calendar: \(clean)"
+        let calLine = "source_calendar: \"\(escapeYAML(clean))\""
 
         if lines.first == "---", let closing = lines.dropFirst().firstIndex(of: "---") {
             if let idx = lines[1..<closing].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("source_calendar:") }) {
@@ -178,18 +178,21 @@ enum TomeStore {
         let current = try String(contentsOf: tome.fileURL, encoding: .utf8)
         var lines = current.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var linkLineIndices: [Int] = []
-        var originalLinkLines: [TomeEntry: String] = [:]
+        var originalLinkLines: [String: String] = [:]
 
         for (i, line) in lines.enumerated() {
             if let entry = parseLinkLine(line) {
                 linkLineIndices.append(i)
-                originalLinkLines[entry] = line
+                originalLinkLines[entry.relativePath] = line
             }
         }
 
         let orderedLines = newOrder.compactMap { entry -> String? in
-            if let existing = originalLinkLines[entry] { return existing }
-            return "- [\(entry.title)](\(entry.relativePath))"
+            if let existing = originalLinkLines[entry.relativePath] { return existing }
+            let safeTitle = entry.title
+                .replacingOccurrences(of: "[", with: "\\[")
+                .replacingOccurrences(of: "]", with: "\\]")
+            return "- [\(safeTitle)](\(entry.relativePath))"
         }
 
         for (slot, lineIndex) in linkLineIndices.enumerated() where slot < orderedLines.count {

@@ -93,7 +93,7 @@ struct ContentView: View {
                     Label(String(localized: "Reload"), systemImage: "arrow.clockwise")
                 }
                 .help(store.sidebarSelection?.isFeedScope == true ? String(localized: "Refresh Feeds") : String(localized: "Reload Saved Articles"))
-                .disabled(store.isRefreshingFeeds)
+                .disabled(store.sidebarSelection?.isFeedScope == true && store.isRefreshingFeeds)
             }
         }
         .sheet(isPresented: $showingAddURLSheet) {
@@ -149,12 +149,21 @@ struct ContentView: View {
             isPresented: $showingOPMLImporter,
             allowedContentTypes: [UTType(filenameExtension: "opml") ?? .xml, .xml]
         ) { result in
-            if case .success(let url) = result,
-               url.startAccessingSecurityScopedResource() {
-                defer { url.stopAccessingSecurityScopedResource() }
-                if let data = try? Data(contentsOf: url) {
-                    store.importOPML(data: data)
+            switch result {
+            case .success(let url):
+                guard url.startAccessingSecurityScopedResource() else {
+                    store.statusMessage = String(localized: "Couldn’t access the selected OPML file.")
+                    return
                 }
+                defer { url.stopAccessingSecurityScopedResource() }
+                do {
+                    let data = try Data(contentsOf: url)
+                    store.importOPML(data: data)
+                } catch {
+                    store.statusMessage = error.localizedDescription
+                }
+            case .failure(let error):
+                store.statusMessage = error.localizedDescription
             }
         }
         .confirmationDialog(
@@ -190,10 +199,12 @@ struct ContentView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Spacer()
-                    if prog.isPaused {
-                        Button(String(localized: "Resume")) { store.resumeImport() }
-                    } else {
-                        Button(String(localized: "Pause")) { store.pauseImport() }
+                    if prog.isPausable {
+                        if prog.isPaused {
+                            Button(String(localized: "Resume")) { store.resumeImport() }
+                        } else {
+                            Button(String(localized: "Pause")) { store.pauseImport() }
+                        }
                     }
                     Button(String(localized: "Cancel")) { store.cancelImport() }
                 }
@@ -262,6 +273,9 @@ struct ContentView: View {
         store.onToggleArticleOnly = {
             FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
             articleOnlyEnabled = ArticleOnly.isEnabled
+        }
+        store.isEditingTextInWebView = {
+            feedWebHolder.isEditingText
         }
     }
 
@@ -470,11 +484,16 @@ struct ContentView: View {
     }
 
     private var savedArticleList: some View {
-        List(selection: $store.selectedArticleID) {
+        let isSearching = !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showsResurface = store.selectedTome?.isReadLater == true && !isSearching && !store.resurfacedArticles.isEmpty
+        let resurfaceIDs = showsResurface ? Set(store.resurfacedArticles.map(\.id)) : []
+        let mainListArticles = showsResurface
+            ? store.visibleArticles.filter { !resurfaceIDs.contains($0.id) }
+            : store.visibleArticles
+
+        return List(selection: $store.selectedArticleID) {
             if let tome = store.selectedTome {
-                if tome.isReadLater,
-                   store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                   !store.resurfacedArticles.isEmpty {
+                if showsResurface {
                     Section(String(localized: "From Your Archive")) {
                         ForEach(store.resurfacedArticles) { article in
                             ArticleRow(
@@ -487,7 +506,7 @@ struct ContentView: View {
                         }
                     }
                     Section(String(localized: "Read Later")) {
-                        ForEach(store.visibleArticles) { article in
+                        ForEach(mainListArticles) { article in
                             ArticleRow(article: article, progress: store.progress(for: article.id))
                                 .tag(article.id)
                                 .contextMenu { articleContextMenu(article, in: tome) }
@@ -516,19 +535,21 @@ struct ContentView: View {
         }
         .searchable(text: $store.searchQuery, prompt: String(localized: "Search title, author, or body"))
         .overlay {
-            if store.visibleArticles.isEmpty {
+            if store.visibleArticles.isEmpty && !showsResurface {
                 ContentUnavailableView(
-                    !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    isSearching
                         ? String(localized: "No Matching Articles")
                         : store.selectedTome == nil
                             ? String(localized: "No Saved Articles")
                             : String(localized: "This Tome Is Empty"),
-                    systemImage: !store.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    systemImage: isSearching
                         ? "magnifyingglass"
                         : store.selectedTome == nil ? "tray" : "book",
-                    description: Text(store.selectedTome == nil
-                        ? String(localized: "Articles are saved under ~/brain/engram/articles/.")
-                        : String(localized: "Add saved articles to read them in order."))
+                    description: Text(isSearching
+                        ? String(localized: "Try a different search term.")
+                        : store.selectedTome == nil
+                            ? String(localized: "Articles are saved under ~/brain/engram/articles/.")
+                            : String(localized: "Add saved articles to read them in order."))
                 )
             }
         }
@@ -559,6 +580,7 @@ struct ContentView: View {
         Button(String(localized: "Re-fetch")) {
             store.refetch(article)
         }
+        .disabled(store.isWorking)
         Button(String(localized: "Open Original Page")) {
             if let url = URL(string: article.metadata.url) {
                 NSWorkspace.shared.open(url)
