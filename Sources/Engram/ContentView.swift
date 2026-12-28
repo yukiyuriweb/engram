@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var showingAddFeedSheet = false
     @State private var feedURLInput = ""
     @State private var showingOPMLImporter = false
+    @State private var showingFolderImporter = false
     @State private var showingBatchImportSheet = false
     @State private var showingCalendarImportSheet = false
     @State private var showingSyncPairingSheet = false
@@ -86,14 +87,25 @@ struct ContentView: View {
                 Button {
                     if store.sidebarSelection?.isFeedScope == true {
                         store.refreshFeeds()
+                    } else if store.sidebarSelection?.isFolderScope == true {
+                        store.refreshLocalFolder()
                     } else {
                         store.reload()
                     }
                 } label: {
                     Label(String(localized: "Reload"), systemImage: "arrow.clockwise")
                 }
-                .help(store.sidebarSelection?.isFeedScope == true ? String(localized: "Refresh Feeds") : String(localized: "Reload Saved Articles"))
-                .disabled(store.sidebarSelection?.isFeedScope == true && store.isRefreshingFeeds)
+                .help(
+                    store.sidebarSelection?.isFeedScope == true
+                        ? String(localized: "Refresh Feeds")
+                        : (store.sidebarSelection?.isFolderScope == true
+                            ? String(localized: "Refresh Folder")
+                            : String(localized: "Reload Saved Articles"))
+                )
+                .disabled(
+                    (store.sidebarSelection?.isFeedScope == true && store.isRefreshingFeeds)
+                        || (store.sidebarSelection?.isFolderScope == true && store.isScanningFolder)
+                )
             }
         }
         .sheet(isPresented: $showingAddURLSheet) {
@@ -165,6 +177,17 @@ struct ContentView: View {
                 } catch {
                     store.statusMessage = error.localizedDescription
                 }
+            case .failure(let error):
+                store.statusMessage = error.localizedDescription
+            }
+        }
+        .fileImporter(
+            isPresented: $showingFolderImporter,
+            allowedContentTypes: [.folder]
+        ) { result in
+            switch result {
+            case .success(let url):
+                store.addLocalFolder(url)
             case .failure(let error):
                 store.statusMessage = error.localizedDescription
             }
@@ -248,6 +271,9 @@ struct ContentView: View {
         }
         store.onShowOPMLImporter = {
             showingOPMLImporter = true
+        }
+        store.onShowFolderImporter = {
+            showingFolderImporter = true
         }
         store.onShowBatchImportSheet = {
             showingBatchImportSheet = true
@@ -426,6 +452,42 @@ struct ContentView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Section(String(localized: "Folders")) {
+                ForEach(store.localFolders, id: \.self) { path in
+                    let folderURL = URL(fileURLWithPath: path, isDirectory: true)
+                    Label {
+                        Text(folderURL.lastPathComponent)
+                            .lineLimit(1)
+                    } icon: {
+                        Image(systemName: "folder")
+                            .foregroundStyle(Color.secondary)
+                    }
+                    .help(path)
+                    .tag(SidebarSelection.folder(path))
+                    .contextMenu {
+                        Button(String(localized: "Refresh Folder")) {
+                            store.sidebarSelection = .folder(path)
+                            store.refreshLocalFolder(path: path)
+                        }
+                        Button(String(localized: "Reveal in Finder")) {
+                            NSWorkspace.shared.activateFileViewerSelecting([folderURL])
+                        }
+                        Divider()
+                        Button(String(localized: "Remove from Sidebar"), role: .destructive) {
+                            store.removeLocalFolder(path)
+                        }
+                    }
+                }
+
+                Button {
+                    showingFolderImporter = true
+                } label: {
+                    Label(String(localized: "Open Folder…"), systemImage: "folder.badge.plus")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
         }
         .navigationTitle("Engram")
     }
@@ -434,9 +496,64 @@ struct ContentView: View {
     private var articleList: some View {
         if store.sidebarSelection?.isFeedScope == true {
             feedArticleList
+        } else if store.sidebarSelection?.isFolderScope == true {
+            folderFileList
         } else {
             savedArticleList
         }
+    }
+
+    private var folderFileList: some View {
+        let title: String = {
+            if case .folder(let path) = store.sidebarSelection {
+                return URL(fileURLWithPath: path).lastPathComponent
+            }
+            return String(localized: "Folder")
+        }()
+        return List(selection: $store.selectedFolderFileID) {
+            ForEach(store.visibleFolderFiles) { file in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(file.title)
+                        .font(.system(size: store.listTextSize, weight: .medium))
+                        .lineLimit(2)
+                    HStack(spacing: 6) {
+                        Text(file.relativePath)
+                            .font(.system(size: (store.listTextSize * 0.78).rounded()))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Text(file.modified.formatted(date: .abbreviated, time: .omitted))
+                            .font(.system(size: (store.listTextSize * 0.78).rounded()))
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.vertical, 2)
+                .tag(file.id)
+                .contextMenu {
+                    Button(String(localized: "Reveal in Finder")) {
+                        NSWorkspace.shared.activateFileViewerSelecting([file.url])
+                    }
+                    Button(String(localized: "Copy Path")) {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(file.url.path, forType: .string)
+                    }
+                }
+            }
+        }
+        .searchable(text: $store.searchQuery, prompt: String(localized: "Search Markdown files"))
+        .overlay {
+            if store.isScanningFolder {
+                ProgressView(String(localized: "Scanning folder…"))
+            } else if store.visibleFolderFiles.isEmpty {
+                ContentUnavailableView(
+                    String(localized: "No Markdown Files"),
+                    systemImage: "doc.text.magnifyingglass",
+                    description: Text(String(localized: "No .md or .markdown files were found in this folder."))
+                )
+            }
+        }
+        .navigationTitle(title)
     }
 
     private var feedArticleList: some View {
@@ -684,6 +801,53 @@ struct ContentView: View {
                     String(localized: "No Article Selected"),
                     systemImage: "safari",
                     description: Text(String(localized: "Select a feed article to view its original web page."))
+                )
+            }
+        } else if store.sidebarSelection?.isFolderScope == true {
+            if let file = store.selectedFolderFile, let bundle = store.selectedFolderBundle {
+                VStack(spacing: 0) {
+                    if store.showRawMarkdown {
+                        ScrollView {
+                            Text(bundle.body)
+                                .font(.system(.body, design: .monospaced))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(24)
+                        }
+                    } else {
+                        ArticleWebView(
+                            article: bundle,
+                            fontSize: store.fontSize,
+                            initialScroll: 0,
+                            localFolderRoot: file.folderRoot
+                        ) { _ in }
+                    }
+                }
+                .toolbar {
+                    ToolbarItemGroup(placement: .automatic) {
+                        Button {
+                            store.showRawMarkdown.toggle()
+                        } label: {
+                            Label(
+                                store.showRawMarkdown ? String(localized: "Rendered") : String(localized: "Raw Markdown"),
+                                systemImage: store.showRawMarkdown ? "doc.richtext" : "chevron.left.forwardslash.chevron.right"
+                            )
+                        }
+                        .help(store.showRawMarkdown ? String(localized: "Show Rendered View") : String(localized: "Show Raw Markdown"))
+
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([file.url])
+                        } label: {
+                            Label(String(localized: "Reveal in Finder"), systemImage: "folder")
+                        }
+                        .help(String(localized: "Reveal in Finder"))
+                    }
+                }
+            } else {
+                ContentUnavailableView(
+                    String(localized: "No Markdown File Selected"),
+                    systemImage: "doc.text",
+                    description: Text(String(localized: "Select a Markdown file from the list to preview it."))
                 )
             }
         } else if let article = store.selectedArticle {

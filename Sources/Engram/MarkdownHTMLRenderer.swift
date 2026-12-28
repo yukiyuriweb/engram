@@ -26,9 +26,15 @@ enum MarkdownHTMLRenderer {
         metadata: ArticleMetadata,
         markdown: String,
         fontSize: Double = 16,
-        linkCards: [String: LinkCardInfo] = [:]
+        linkCards: [String: LinkCardInfo] = [:],
+        allowRelativeAssets: Bool = false
     ) -> String {
-        let bodyHTML = renderBody(markdown, articleID: metadata.id, linkCards: linkCards)
+        let bodyHTML = renderBody(
+            markdown,
+            articleID: metadata.id,
+            linkCards: linkCards,
+            allowRelativeAssets: allowRelativeAssets
+        )
         let titleHTML = escapeHTML(metadata.title.isEmpty ? metadata.url : metadata.title)
         let metaParts = buildMetaParts(metadata)
         let metaHTML = metaParts.isEmpty ? "" : "<div class=\"article-meta\">\(metaParts.joined(separator: " · "))</div>"
@@ -401,7 +407,12 @@ enum MarkdownHTMLRenderer {
         """
     }
 
-    static func renderBody(_ markdown: String, articleID: String = "article", linkCards: [String: LinkCardInfo] = [:]) -> String {
+    static func renderBody(
+        _ markdown: String,
+        articleID: String = "article",
+        linkCards: [String: LinkCardInfo] = [:],
+        allowRelativeAssets: Bool = false
+    ) -> String {
         let lines = markdown.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
         var html: [String] = []
         var i = 0
@@ -482,7 +493,7 @@ enum MarkdownHTMLRenderer {
 
             // ATX Heading
             if let (level, text) = parseHeading(trimmed) {
-                html.append("<h\(level)>\(renderInline(text, articleID: articleID))</h\(level)>")
+                html.append("<h\(level)>\(renderInline(text, articleID: articleID, allowRelativeAssets: allowRelativeAssets))</h\(level)>")
                 i += 1
                 continue
             }
@@ -526,10 +537,10 @@ enum MarkdownHTMLRenderer {
                     i += 1
                 }
                 var t = "<table><thead><tr>"
-                t += headerCells.map { "<th>\(renderInline($0, articleID: articleID))</th>" }.joined()
+                t += headerCells.map { "<th>\(renderInline($0, articleID: articleID, allowRelativeAssets: allowRelativeAssets))</th>" }.joined()
                 t += "</tr></thead><tbody>"
                 for row in bodyRows {
-                    t += "<tr>" + row.map { "<td>\(renderInline($0, articleID: articleID))</td>" }.joined() + "</tr>"
+                    t += "<tr>" + row.map { "<td>\(renderInline($0, articleID: articleID, allowRelativeAssets: allowRelativeAssets))</td>" }.joined() + "</tr>"
                 }
                 t += "</tbody></table>"
                 html.append(t)
@@ -545,7 +556,7 @@ enum MarkdownHTMLRenderer {
                     items.append(String(lt.dropFirst(2)))
                     i += 1
                 }
-                html.append("<ul>" + items.map { "<li>\(renderInline($0, articleID: articleID))</li>" }.joined() + "</ul>")
+                html.append("<ul>" + items.map { "<li>\(renderInline($0, articleID: articleID, allowRelativeAssets: allowRelativeAssets))</li>" }.joined() + "</ul>")
                 continue
             }
 
@@ -557,7 +568,7 @@ enum MarkdownHTMLRenderer {
                     items.append(next)
                     i += 1
                 }
-                html.append("<ol>" + items.map { "<li>\(renderInline($0, articleID: articleID))</li>" }.joined() + "</ol>")
+                html.append("<ol>" + items.map { "<li>\(renderInline($0, articleID: articleID, allowRelativeAssets: allowRelativeAssets))</li>" }.joined() + "</ol>")
                 continue
             }
 
@@ -576,7 +587,7 @@ enum MarkdownHTMLRenderer {
                 paraLines.append(nextTrimmed)
                 i += 1
             }
-            html.append("<p>\(paraLines.map { renderInline($0, articleID: articleID) }.joined(separator: "<br>"))</p>")
+            html.append("<p>\(paraLines.map { renderInline($0, articleID: articleID, allowRelativeAssets: allowRelativeAssets) }.joined(separator: "<br>"))</p>")
         }
 
         return html.joined(separator: "\n")
@@ -714,7 +725,7 @@ enum MarkdownHTMLRenderer {
     }
 
     /// Escapes raw HTML first, then converts safe Markdown inline syntax.
-    static func renderInline(_ raw: String, articleID: String = "article") -> String {
+    static func renderInline(_ raw: String, articleID: String = "article", allowRelativeAssets: Bool = false) -> String {
         var result = escapeHTML(raw)
 
         // Inline code: protect contents so other patterns do not touch code spans.
@@ -733,7 +744,7 @@ enum MarkdownHTMLRenderer {
         result = replaceRegex(in: result, pattern: #"!\[([^\]]*)\]\(([^)\s]+)(?:\s+&quot;[^&]*&quot;)?\)"#) { groups in
             let alt = groups[1]
             let src = unescapeHTMLAttribute(groups[2])
-            let resolved = resolveImageURL(src, articleID: articleID)
+            let resolved = resolveImageURL(src, articleID: articleID, allowRelativeAssets: allowRelativeAssets)
             guard !resolved.isEmpty else { return alt }
             return "<img src=\"\(escapeHTML(resolved))\" alt=\"\(alt)\" loading=\"lazy\">"
         }
@@ -851,7 +862,7 @@ enum MarkdownHTMLRenderer {
         return output
     }
 
-    private static func resolveImageURL(_ raw: String, articleID: String) -> String {
+    private static func resolveImageURL(_ raw: String, articleID: String, allowRelativeAssets: Bool = false) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("./assets/") {
             let fileName = String(trimmed.dropFirst("./assets/".count))
@@ -860,6 +871,17 @@ enum MarkdownHTMLRenderer {
         if trimmed.hasPrefix("assets/") {
             let fileName = String(trimmed.dropFirst("assets/".count))
             return "\(assetScheme)://\(articleID)/\(fileName)"
+        }
+        if allowRelativeAssets,
+           !trimmed.isEmpty,
+           !trimmed.contains("://"),
+           !trimmed.hasPrefix("//"),
+           !trimmed.hasPrefix("/"),
+           !trimmed.hasPrefix("data:"),
+           !trimmed.hasPrefix("#")
+        {
+            let cleaned = trimmed.hasPrefix("./") ? String(trimmed.dropFirst(2)) : trimmed
+            return "\(assetScheme)://\(articleID)/\(cleaned)"
         }
         return sanitizeURL(trimmed) ?? ""
     }
