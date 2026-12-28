@@ -369,7 +369,7 @@ struct ContentView: View {
                     }
                 }
 
-                ForEach(store.feeds) { feed in
+                ForEach(store.sortedFeeds) { feed in
                     let unread = store.unreadCount(forFeed: feed.url)
                     Label {
                         HStack {
@@ -427,7 +427,7 @@ struct ContentView: View {
     private var feedArticleList: some View {
         List(selection: $store.selectedFeedArticleKey) {
             ForEach(store.visibleFeedArticles) { item in
-                FeedArticleRow(article: item, feedTitle: store.feedTitle(for: item.feed))
+                FeedArticleRow(article: item, feedTitle: store.feedTitle(for: item.feed), titleSize: store.listTextSize)
                     .tag(item.key)
                     .contextMenu {
                         Button(String(localized: "Save to Read Later")) {
@@ -499,6 +499,7 @@ struct ContentView: View {
                             ArticleRow(
                                 article: article,
                                 progress: store.progress(for: article.id),
+                                titleSize: store.listTextSize,
                                 showSavedDateLabel: true
                             )
                             .tag(article.id)
@@ -507,7 +508,7 @@ struct ContentView: View {
                     }
                     Section(String(localized: "Read Later")) {
                         ForEach(mainListArticles) { article in
-                            ArticleRow(article: article, progress: store.progress(for: article.id))
+                            ArticleRow(article: article, progress: store.progress(for: article.id), titleSize: store.listTextSize)
                                 .tag(article.id)
                                 .contextMenu { articleContextMenu(article, in: tome) }
                         }
@@ -517,7 +518,7 @@ struct ContentView: View {
                     }
                 } else {
                     ForEach(store.visibleArticles) { article in
-                        ArticleRow(article: article, progress: store.progress(for: article.id))
+                        ArticleRow(article: article, progress: store.progress(for: article.id), titleSize: store.listTextSize)
                             .tag(article.id)
                             .contextMenu { articleContextMenu(article, in: tome) }
                     }
@@ -527,7 +528,7 @@ struct ContentView: View {
                 }
             } else {
                 ForEach(store.visibleArticles) { article in
-                    ArticleRow(article: article, progress: store.progress(for: article.id))
+                    ArticleRow(article: article, progress: store.progress(for: article.id), titleSize: store.listTextSize)
                         .tag(article.id)
                         .contextMenu { articleContextMenu(article, in: nil) }
                 }
@@ -599,7 +600,7 @@ struct ContentView: View {
     private var detailView: some View {
         if store.sidebarSelection?.isFeedScope == true {
             if let feedArticle = store.selectedFeedArticle {
-                FeedWebView(urlString: feedArticle.link, holder: feedWebHolder)
+                FeedWebView(urlString: feedArticle.link, pageZoom: store.feedPageZoom, holder: feedWebHolder)
                     .toolbar {
                         ToolbarItemGroup(placement: .automatic) {
                             Button {
@@ -687,27 +688,30 @@ struct ContentView: View {
 private struct ArticleRow: View {
     let article: SavedArticleBundle
     let progress: ArticleProgress
+    var titleSize: Double = EngramStore.defaultListTextSize
     var showSavedDateLabel = false
+
+    private var metaSize: Double { (titleSize * 0.8).rounded() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 statusDot
                 Text(article.metadata.title.isEmpty ? article.metadata.url : article.metadata.title)
-                    .font(.headline)
+                    .font(.system(size: titleSize, weight: progress.status == .finished ? .regular : .semibold))
                     .foregroundStyle(progress.status == .finished ? .secondary : .primary)
                     .lineLimit(2)
                 Spacer(minLength: 6)
                 Text(showSavedDateLabel
                      ? article.metadata.saved.formatted(date: .abbreviated, time: .omitted)
                      : shortDate(article.metadata.saved))
-                    .font(.caption)
+                    .font(.system(size: metaSize))
                     .foregroundStyle(.secondary)
             }
             HStack(spacing: 6) {
                 if let site = article.metadata.site {
                     Text(site)
-                        .font(.subheadline)
+                        .font(.system(size: metaSize))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -1208,6 +1212,10 @@ private struct AdventCalendarImportSheet: View {
 private struct FeedArticleRow: View {
     let article: FeedArticle
     let feedTitle: String?
+    var titleSize: Double = EngramStore.defaultListTextSize
+
+    private var metaSize: Double { (titleSize * 0.8).rounded() }
+    private var excerptSize: Double { (titleSize * 0.87).rounded() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -1216,23 +1224,23 @@ private struct FeedArticleRow: View {
                     .fill(article.read ? Color.clear : Color.accentColor)
                     .frame(width: 7, height: 7)
                 Text(article.title.isEmpty ? article.link : article.title)
-                    .font(.headline)
+                    .font(.system(size: titleSize, weight: article.read ? .regular : .semibold))
                     .foregroundStyle(article.read ? .secondary : .primary)
                     .lineLimit(2)
                 Spacer(minLength: 6)
                 Text(shortDate(article.date))
-                    .font(.caption)
+                    .font(.system(size: metaSize))
                     .foregroundStyle(.secondary)
             }
             if let feedTitle {
                 Text(feedTitle)
-                    .font(.subheadline)
+                    .font(.system(size: metaSize))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             if let excerpt = article.excerpt, !excerpt.isEmpty {
                 Text(excerpt)
-                    .font(.caption)
+                    .font(.system(size: excerptSize))
                     .foregroundStyle(.tertiary)
                     .lineLimit(2)
             }

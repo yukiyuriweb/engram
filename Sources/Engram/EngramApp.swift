@@ -372,15 +372,82 @@ private struct EngramCommands: Commands {
         CommandGroup(after: .toolbar) {
             Divider()
 
-            Picker(String(localized: "Sort Articles"), selection: $store.articlesOldestFirst) {
-                Text(String(localized: "Newest First")).tag(false)
-                Text(String(localized: "Oldest First")).tag(true)
+            Toggle(String(localized: "Unread Only"), isOn: $store.feedUnreadOnly)
+                .keyboardShortcut("u", modifiers: [.command, .shift])
+
+            Menu(String(localized: "Sort Feeds By")) {
+                Picker(String(localized: "Sort Feeds By"), selection: $store.feedSort) {
+                    Text(String(localized: "Title")).tag(FeedSort.title)
+                    Text(String(localized: "Date Added")).tag(FeedSort.added)
+                    Text(String(localized: "Latest Article")).tag(FeedSort.latest)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+                Divider()
+                Picker(String(localized: "Order"), selection: $store.feedSortDescending) {
+                    Text(String(localized: "Ascending")).tag(false)
+                    Text(String(localized: "Descending")).tag(true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
             }
-            .pickerStyle(.inline)
+
+            Menu(String(localized: "Sort Articles")) {
+                Picker(String(localized: "Sort Articles"), selection: $store.articlesOldestFirst) {
+                    Text(String(localized: "Newest First")).tag(false)
+                    Text(String(localized: "Oldest First")).tag(true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+
+            Divider()
+
+            Button(String(localized: "Bigger List Text")) {
+                store.adjustListTextSize(by: 1)
+            }
+            .keyboardShortcut("+", modifiers: [.command, .option])
+            .disabled(store.listTextSize >= EngramStore.listTextSizeRange.upperBound)
+
+            Button(String(localized: "Smaller List Text")) {
+                store.adjustListTextSize(by: -1)
+            }
+            .keyboardShortcut("-", modifiers: [.command, .option])
+            .disabled(store.listTextSize <= EngramStore.listTextSizeRange.lowerBound)
+
+            Button(String(localized: "Default List Text Size")) {
+                store.resetListTextSize()
+            }
+            .keyboardShortcut("0", modifiers: [.command, .option])
+            .disabled(store.listTextSize == EngramStore.defaultListTextSize)
+
+            Divider()
+
+            Toggle(String(localized: "Block Ads"), isOn: $store.blockAds)
 
             Divider()
 
             if isFeedScope {
+                Button(String(localized: "Zoom In")) {
+                    store.zoomInFeed()
+                }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(store.selectedFeedArticle == nil)
+
+                Button(String(localized: "Zoom Out")) {
+                    store.zoomOutFeed()
+                }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(store.selectedFeedArticle == nil)
+
+                Button(String(localized: "Actual Size")) {
+                    store.resetFeedZoom()
+                }
+                .keyboardShortcut("0", modifiers: .command)
+                .disabled(store.selectedFeedArticle == nil)
+
+                Divider()
+
                 Button(ArticleOnly.isEnabled ? String(localized: "Show Full Page") : String(localized: "Article Only")) {
                     store.onToggleArticleOnly?()
                 }
@@ -397,6 +464,12 @@ private struct EngramCommands: Commands {
                     store.adjustFontSize(by: -1)
                 }
                 .keyboardShortcut("-", modifiers: .command)
+                .disabled(store.selectedArticle == nil)
+
+                Button(String(localized: "Actual Size")) {
+                    store.resetFontSize()
+                }
+                .keyboardShortcut("0", modifiers: .command)
                 .disabled(store.selectedArticle == nil)
 
                 Button(store.showRawMarkdown ? String(localized: "Reader View") : String(localized: "Markdown Source")) {

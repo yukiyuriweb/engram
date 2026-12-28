@@ -30,6 +30,10 @@ struct BatchImportProgress: Sendable {
     var isPausable: Bool = true
 }
 
+enum FeedSort: String, CaseIterable {
+    case title, added, latest
+}
+
 /// App state for Engram: manages immutable article bundles, Tome files, and separate reading state.
 @MainActor
 final class EngramStore: ObservableObject {
@@ -44,10 +48,45 @@ final class EngramStore: ObservableObject {
             UserDefaults.standard.set(feedUnreadOnly, forKey: "feedUnreadOnly")
         }
     }
+    static let defaultListTextSize: Double = 15
+    static let listTextSizeRange: ClosedRange<Double> = 11...24
+    /// List row title font size, matching Fount's ArticleRowMetrics.
+    @Published var listTextSize: Double = {
+        let saved = UserDefaults.standard.double(forKey: "listTextSize")
+        return listTextSizeRange.contains(saved) ? saved : defaultListTextSize
+    }() {
+        didSet {
+            UserDefaults.standard.set(listTextSize, forKey: "listTextSize")
+        }
+    }
+    /// Feed web view zoom factor, matching Fount's `pageZoom`.
+    @Published var feedPageZoom: Double = {
+        let saved = UserDefaults.standard.double(forKey: "pageZoom")
+        return saved > 0 ? min(3.0, max(0.5, saved)) : 1.0
+    }() {
+        didSet {
+            UserDefaults.standard.set(feedPageZoom, forKey: "pageZoom")
+        }
+    }
     /// Feed articles are kept newest-first internally; default to displaying oldest-first to match Fount.
     @Published var articlesOldestFirst: Bool = UserDefaults.standard.object(forKey: "articlesOldestFirst") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(articlesOldestFirst, forKey: "articlesOldestFirst")
+        }
+    }
+    @Published var feedSort: FeedSort = FeedSort(rawValue: UserDefaults.standard.string(forKey: "feedSort") ?? "") ?? .title {
+        didSet {
+            UserDefaults.standard.set(feedSort.rawValue, forKey: "feedSort")
+        }
+    }
+    @Published var feedSortDescending: Bool = UserDefaults.standard.bool(forKey: "feedSortDescending") {
+        didSet {
+            UserDefaults.standard.set(feedSortDescending, forKey: "feedSortDescending")
+        }
+    }
+    @Published var blockAds: Bool = ContentBlocker.shared.isEnabled {
+        didSet {
+            ContentBlocker.shared.isEnabled = blockAds
         }
     }
     @Published var sidebarSelection: SidebarSelection? = .allArticles
@@ -214,6 +253,26 @@ final class EngramStore: ObservableObject {
     func resetFontSize() {
         fontSize = 16
         readingState.setFontSize(16)
+    }
+
+    func adjustListTextSize(by delta: Double) {
+        listTextSize = min(Self.listTextSizeRange.upperBound, max(Self.listTextSizeRange.lowerBound, listTextSize + delta))
+    }
+
+    func resetListTextSize() {
+        listTextSize = Self.defaultListTextSize
+    }
+
+    func zoomInFeed() {
+        feedPageZoom = min(3.0, feedPageZoom * 1.1)
+    }
+
+    func zoomOutFeed() {
+        feedPageZoom = max(0.5, feedPageZoom / 1.1)
+    }
+
+    func resetFeedZoom() {
+        feedPageZoom = 1.0
     }
 
     func reload() {
@@ -523,6 +582,30 @@ final class EngramStore: ObservableObject {
 
     func feedTitle(for url: String) -> String? {
         feeds.first { $0.url == url }?.title
+    }
+
+    var sortedFeeds: [Feed] {
+        var list = feeds
+        switch feedSort {
+        case .title:
+            list.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .added:
+            break
+        case .latest:
+            var latest: [String: Date] = [:]
+            for a in feedArticles {
+                if let prev = latest[a.feed] {
+                    if a.date > prev { latest[a.feed] = a.date }
+                } else {
+                    latest[a.feed] = a.date
+                }
+            }
+            list.sort { latest[$0.url, default: .distantPast] < latest[$1.url, default: .distantPast] }
+        }
+        if feedSortDescending {
+            list.reverse()
+        }
+        return list
     }
 
     var visibleFeedArticles: [FeedArticle] {

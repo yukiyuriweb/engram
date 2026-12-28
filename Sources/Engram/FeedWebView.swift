@@ -28,6 +28,7 @@ struct FeedWebView: NSViewRepresentable {
     """
 
     let urlString: String
+    let pageZoom: Double
     @ObservedObject var holder: LiveFeedWebViewHolder
 
     func makeCoordinator() -> Coordinator {
@@ -86,6 +87,9 @@ struct FeedWebView: NSViewRepresentable {
 
     func updateNSView(_ webView: WKWebView, context: Context) {
         holder.webView = webView
+        if abs(webView.pageZoom - pageZoom) > 0.001 {
+            webView.pageZoom = pageZoom
+        }
         if context.coordinator.loadedURL != urlString, let url = URL(string: urlString) {
             context.coordinator.loadedURL = urlString
             holder.isEditingText = false

@@ -175,3 +175,17 @@
 "Sort Articles" = "記事の並び順";
 "Newest First" = "新しい順";
 "Oldest First" = "古い順";
+"Bigger List Text" = "一覧の文字を大きく";
+"Smaller List Text" = "一覧の文字を小さく";
+"Default List Text Size" = "一覧の文字を標準に戻す";
+"Zoom In" = "拡大";
+"Zoom Out" = "縮小";
+"Actual Size" = "実際のサイズ";
+"Sort Feeds By" = "フィードの並び順";
+"Title" = "タイトル";
+"Date Added" = "登録順";
+"Latest Article" = "最新記事の日付";
+"Order" = "順序";
+"Ascending" = "昇順";
+"Descending" = "降順";
+"Block Ads" = "広告をブロック";
