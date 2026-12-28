@@ -337,10 +337,31 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           return true;
         });
         const images = bodyImageNodes.length;
+        const resolveURL = (raw) => {
+          try { return new URL(raw, location.href).href; } catch { return raw; }
+        };
         const bodyImages = bodyImageNodes.map((img) => ({
-          src: img.getAttribute("data-src") || img.getAttribute("src") || "",
-          alt: img.getAttribute("alt") || ""
+          el: img,
+          src: resolveURL(img.getAttribute("data-src") || img.getAttribute("src") || ""),
+          alt: (img.getAttribute("alt") || "").replace(/\\s+/g, " ").trim()
         }));
+
+        const precedingAnchorText = (el) => {
+          let node = el;
+          while (node && node !== root) {
+            let prev = node.previousSibling;
+            while (prev) {
+              const txt = (prev.textContent || "").trim();
+              if (txt.length >= 4) {
+                const lines = txt.split(/\\n+/).map((l) => l.trim()).filter((l) => l.length >= 4);
+                if (lines.length > 0) return lines[lines.length - 1];
+              }
+              prev = prev.previousSibling;
+            }
+            node = node.parentNode;
+          }
+          return "";
+        };
         const tables = Array.from(root.querySelectorAll("table")).filter((el) => !isChrome(el)).length;
         const mathNodes = Array.from(root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']"));
         const math = mathNodes.filter((el) => {
@@ -390,7 +411,16 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             const matchedImg = bodyImages.find((img) => img.src === result.image);
             if (matchedImg) {
               const alt = matchedImg.alt.replace(/\\]/g, "\\\\]");
-              content = `![${alt}](${matchedImg.src})\\n\\n${content}`;
+              const mdImg = `![${alt}](${matchedImg.src})`;
+              const anchor = precedingAnchorText(matchedImg.el);
+              const idx = anchor ? content.indexOf(anchor) : -1;
+              if (idx >= 0) {
+                const lineEnd = content.indexOf("\\n", idx + anchor.length);
+                const insertAt = lineEnd >= 0 ? lineEnd : content.length;
+                content = content.slice(0, insertAt) + `\\n\\n${mdImg}` + content.slice(insertAt);
+              } else {
+                content = `${mdImg}\\n\\n${content}`;
+              }
             }
           }
 
