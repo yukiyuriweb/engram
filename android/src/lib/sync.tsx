@@ -50,6 +50,17 @@ interface SyncContextValue {
 const CONFIG_KEY = 'syncConfig';
 const CACHE_KEY = 'feedsCache';
 const PENDING_KEY = 'pendingReadKeys';
+const REQUEST_TIMEOUT_MS = 10_000;
+
+async function fetchWithTimeout(input: string, init: RequestInit = {}): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function articleKey(article: Pick<FeedArticle, 'feed' | 'id'>): string {
   return `${article.feed}\n${article.id}`;
@@ -108,11 +119,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const configRef = useRef<PairingConfig | null>(config);
   configRef.current = config;
 
+  const syncingRef = useRef(false);
+
   const flushPendingReads = useCallback(async (target: PairingConfig): Promise<void> => {
     const keys = pendingRef.current;
     if (keys.length === 0) return;
 
-    const resp = await fetch(`${target.serverURL}/api/reads`, {
+    const resp = await fetchWithTimeout(`${target.serverURL}/api/reads`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${target.token}`,
@@ -132,7 +145,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
   const pingServer = useCallback(async (candidate: PairingConfig): Promise<boolean> => {
     try {
-      const resp = await fetch(`${normalizeServerURL(candidate.serverURL)}/api/ping`, {
+      const resp = await fetchWithTimeout(`${normalizeServerURL(candidate.serverURL)}/api/ping`, {
         headers: { Authorization: `Bearer ${candidate.token}` },
       });
       return resp.ok;
@@ -143,16 +156,18 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
 
   const syncNow = useCallback(
     async (overrideConfig?: PairingConfig): Promise<boolean> => {
+      if (syncingRef.current) return false;
       const target = overrideConfig ?? configRef.current;
       if (!target || !target.serverURL || !target.token) {
         setLastError('サーバーが未設定です');
         return false;
       }
+      syncingRef.current = true;
       setIsSyncing(true);
       setLastError(null);
       try {
         await flushPendingReads(target);
-        const resp = await fetch(`${target.serverURL}/api/feeds`, {
+        const resp = await fetchWithTimeout(`${target.serverURL}/api/feeds`, {
           headers: { Authorization: `Bearer ${target.token}` },
         });
         if (!resp.ok) {
@@ -175,6 +190,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         setLastError(error instanceof Error ? error.message : String(error));
         return false;
       } finally {
+        syncingRef.current = false;
         setIsSyncing(false);
       }
     },
@@ -229,10 +245,12 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     if (configRef.current) {
       void syncNow();
     }
+    let previous = AppState.currentState;
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && configRef.current) {
+      if (state === 'active' && (previous === 'background' || previous === 'inactive') && configRef.current) {
         void syncNow();
       }
+      previous = state;
     });
     return () => sub.remove();
   }, [syncNow]);

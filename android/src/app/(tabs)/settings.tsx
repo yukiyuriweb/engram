@@ -75,6 +75,7 @@ export default function SettingsScreen() {
           placeholderTextColor="#888"
           autoCapitalize="none"
           autoCorrect={false}
+          secureTextEntry
           value={token}
           onChangeText={setToken}
         />

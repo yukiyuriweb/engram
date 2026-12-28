@@ -1,7 +1,7 @@
 import * as Linking from 'expo-linking';
 import { useTheme } from 'expo-router';
 import { useMemo } from 'react';
-import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { FeedArticle, useSync } from '@/lib/sync';
 
 function formatShortDate(iso: string): string {
@@ -29,7 +29,19 @@ export default function ArticlesScreen() {
 
   const openArticle = (item: FeedArticle) => {
     markRead(item);
-    void Linking.openURL(item.link);
+    try {
+      const parsed = new URL(item.link);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        Alert.alert('リンクを開けませんでした', 'http / https 以外の URL には対応していません。');
+        return;
+      }
+    } catch {
+      Alert.alert('リンクを開けませんでした', '記事の URL が不正です。');
+      return;
+    }
+    void Linking.openURL(item.link).catch(() => {
+      Alert.alert('リンクを開けませんでした', item.link);
+    });
   };
 
   if (!config) {
