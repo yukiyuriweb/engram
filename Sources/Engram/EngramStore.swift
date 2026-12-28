@@ -168,11 +168,7 @@ final class EngramStore: ObservableObject {
         let token = LocalSyncServer.generateToken()
         syncServerToken = token
         UserDefaults.standard.set(token, forKey: "syncServerToken")
-        if syncServerEnabled {
-            syncServer?.stop()
-            syncServer = nil
-            updateSyncServerState()
-        }
+        syncServer?.updateToken(token)
     }
 
     func markFeedArticlesRead(keys: [String]) -> Int {

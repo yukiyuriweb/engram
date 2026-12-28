@@ -83,7 +83,7 @@ final class LocalSyncServer: @unchecked Sendable {
     private let queue = DispatchQueue(label: "local.engram.sync-server", qos: .utility)
     private var listener: NWListener?
     private let port: UInt16
-    private let token: String
+    private var token: String
     private let provider: DataProvider
     private let onFailure: (@Sendable (Error) -> Void)?
 
@@ -99,8 +99,13 @@ final class LocalSyncServer: @unchecked Sendable {
         self.onFailure = onFailure
     }
 
+    func updateToken(_ newToken: String) {
+        queue.async { [weak self] in
+            self?.token = newToken
+        }
+    }
+
     func start() throws {
-        guard listener == nil else { return }
         guard let nwPort = NWEndpoint.Port(rawValue: port) else {
             throw NSError(domain: "LocalSyncServer", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid port"])
         }
@@ -114,13 +119,19 @@ final class LocalSyncServer: @unchecked Sendable {
                 self?.stop()
             }
         }
-        listener.start(queue: queue)
-        self.listener = listener
+        queue.sync {
+            if self.listener == nil {
+                listener.start(queue: queue)
+                self.listener = listener
+            }
+        }
     }
 
     func stop() {
-        listener?.cancel()
-        listener = nil
+        queue.async { [weak self] in
+            self?.listener?.cancel()
+            self?.listener = nil
+        }
     }
 
     private func handleNewConnection(_ connection: NWConnection) {
@@ -185,10 +196,12 @@ final class LocalSyncServer: @unchecked Sendable {
     }
 
     private func send(response: HTTPResponse, on connection: NWConnection) {
+        let extraCSP = response.contentType == "image/svg+xml" ? "Content-Security-Policy: sandbox\r\n" : ""
         let header = "HTTP/1.1 \(response.status) \(response.statusText)\r\n"
             + "Content-Type: \(response.contentType)\r\n"
             + "Content-Length: \(response.body.count)\r\n"
             + "X-Content-Type-Options: nosniff\r\n"
+            + extraCSP
             + "Cache-Control: no-store\r\n"
             + "Connection: close\r\n\r\n"
         var payload = Data(header.utf8)
@@ -431,11 +444,12 @@ final class LocalSyncServer: @unchecked Sendable {
     }
 
     static func pairingURLString(host: String, port: UInt16, token: String) -> String {
+        let formattedHost = (host.contains(":") && !host.hasPrefix("[")) ? "[\(host)]" : host
         var comps = URLComponents()
         comps.scheme = "engram-sync"
         comps.host = "pair"
         comps.queryItems = [
-            URLQueryItem(name: "url", value: "http://\(host):\(port)"),
+            URLQueryItem(name: "url", value: "http://\(formattedHost):\(port)"),
             URLQueryItem(name: "token", value: token),
         ]
         return comps.string ?? ""

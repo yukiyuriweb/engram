@@ -63,7 +63,9 @@ struct SyncPairingSheet: View {
                 }
             }
 
-            if store.syncServerEnabled, let qr = LocalSyncServer.makeQRCodeImage(from: pairingURL) {
+            if store.syncServerEnabled,
+               store.syncServerError == nil,
+               let qr = LocalSyncServer.makeQRCodeImage(from: pairingURL) {
                 HStack {
                     Spacer()
                     Image(nsImage: qr)
