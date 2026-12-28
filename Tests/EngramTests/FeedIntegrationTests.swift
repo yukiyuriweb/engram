@@ -194,4 +194,39 @@ final class FeedIntegrationTests: XCTestCase {
         store.setFeedArticleRead(keyB, false)
         XCTAssertNil(store.feedArticles.first(where: { $0.key == keyB })?.readAt)
     }
+
+    @MainActor
+    func testMarkFeedArticleReadOnLeaveRespectsManualUnread() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EngramFeedTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let stateStore = ReadingStateStore(fileURL: dir.appendingPathComponent("state.json"))
+        let store = EngramStore(rootURL: dir, readingState: stateStore)
+        let feedURL = "https://example.com/feed.xml"
+        store.mergeFeed(
+            ParsedFeed(
+                title: "Example",
+                siteURL: "https://example.com",
+                items: [
+                    ParsedItem(id: "a", title: "A", link: "https://example.com/a", date: Date()),
+                    ParsedItem(id: "b", title: "B", link: "https://example.com/b", date: Date()),
+                ]
+            ),
+            into: feedURL
+        )
+        let keyA = feedURL + "\na"
+        let keyB = feedURL + "\nb"
+
+        // Leaving an unread article normally marks it read.
+        store.markFeedArticleReadOnLeave(keyA)
+        XCTAssertNotNil(store.feedArticles.first(where: { $0.key == keyA })?.readAt)
+
+        // Manually marking unread prevents leaving from immediately marking it read again.
+        store.setFeedArticleRead(keyB, true)
+        store.setFeedArticleRead(keyB, false)
+        store.markFeedArticleReadOnLeave(keyB)
+        XCTAssertNil(store.feedArticles.first(where: { $0.key == keyB })?.readAt)
+    }
 }

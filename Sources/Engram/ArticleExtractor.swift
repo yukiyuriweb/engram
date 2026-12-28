@@ -296,6 +296,19 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           restoredCallouts.push(marker);
         }
 
+        // Prevent Defuddle's partial selector rule (`article-title` / `entry-title`) from dropping
+        // pasted article-card headings inside the body container (unless they duplicate the page title).
+        const restoredClasses = [];
+        const docTitleSquashed = (document.title || "").replace(/\\s+/g, "").toLowerCase();
+        for (const h of root.querySelectorAll("h2, h3, h4, h5, h6")) {
+          const cls = h.className || "";
+          if (typeof cls !== "string" || !/\\b(article-title|entry-title)\\b/.test(cls)) continue;
+          const hText = (h.textContent || "").replace(/\\s+/g, "").toLowerCase();
+          if (!hText || (docTitleSquashed && docTitleSquashed.includes(hText))) continue;
+          restoredClasses.push({ el: h, className: cls });
+          h.className = cls.replace(/\\b(article-title|entry-title)\\b/g, "").trim();
+        }
+
         // Collect pre-conversion structure counts from the article body root, excluding site chrome
         // and tiny avatar/UI icons. Exclude h1 elements because Defuddle promotes the article title to frontmatter.
         const headings = Array.from(root.querySelectorAll("h2, h3, h4, h5, h6"))
@@ -310,7 +323,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           if (/emptyImg/i.test(img.className || "")) return true;
           return false;
         };
-        const images = Array.from(root.querySelectorAll("img")).filter((img) => {
+        const bodyImageNodes = Array.from(root.querySelectorAll("img")).filter((img) => {
           if (isChrome(img)) return false;
           const src = img.getAttribute("data-src") || img.getAttribute("src") || "";
           if (!src || src.startsWith("data:") || isUIImage(img, src)) return false;
@@ -322,7 +335,33 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           const rect = img.getBoundingClientRect();
           if (rect.width > 0 && rect.height > 0 && (rect.width <= 48 || rect.height <= 48)) return false;
           return true;
-        }).length;
+        });
+        const images = bodyImageNodes.length;
+        const resolveURL = (raw) => {
+          try { return new URL(raw, location.href).href; } catch { return raw; }
+        };
+        const bodyImages = bodyImageNodes.map((img) => ({
+          el: img,
+          src: resolveURL(img.getAttribute("data-src") || img.getAttribute("src") || ""),
+          alt: (img.getAttribute("alt") || "").replace(/\\s+/g, " ").trim()
+        }));
+
+        const precedingAnchorText = (el) => {
+          let node = el;
+          while (node && node !== root) {
+            let prev = node.previousSibling;
+            while (prev) {
+              const txt = (prev.textContent || "").trim();
+              if (txt.length >= 4) {
+                const lines = txt.split(/\\n+/).map((l) => l.trim()).filter((l) => l.length >= 4);
+                if (lines.length > 0) return lines[lines.length - 1];
+              }
+              prev = prev.previousSibling;
+            }
+            node = node.parentNode;
+          }
+          return "";
+        };
         const tables = Array.from(root.querySelectorAll("table")).filter((el) => !isChrome(el)).length;
         const mathNodes = Array.from(root.querySelectorAll(".katex, .MathJax, math, annotation[encoding='application/x-tex']"));
         const math = mathNodes.filter((el) => {
@@ -367,6 +406,24 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           const result = await defuddle.parseAsync();
           let content = result.content || "";
 
+          // Restore body images that Defuddle deduplicated away because they matched `og:image` / `result.image`.
+          if (result.image && /^https?:\\/\\//i.test(result.image) && !content.includes(result.image)) {
+            const matchedImg = bodyImages.find((img) => img.src === result.image);
+            if (matchedImg) {
+              const alt = matchedImg.alt.replace(/\\]/g, "\\\\]");
+              const mdImg = `![${alt}](${matchedImg.src})`;
+              const anchor = precedingAnchorText(matchedImg.el);
+              const idx = anchor ? content.indexOf(anchor) : -1;
+              if (idx >= 0) {
+                const lineEnd = content.indexOf("\\n", idx + anchor.length);
+                const insertAt = lineEnd >= 0 ? lineEnd : content.length;
+                content = content.slice(0, insertAt) + `\\n\\n${mdImg}` + content.slice(insertAt);
+              } else {
+                content = `${mdImg}\\n\\n${content}`;
+              }
+            }
+          }
+
           // Ensure every detected embed has a standalone URL line in the resulting Markdown.
           for (const embed of embedNotes) {
             if (!content.includes(embed.url)) {
@@ -399,6 +456,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         } finally {
           for (const d of reopenedDetails) d.removeAttribute("open");
           for (const m of restoredCallouts) m.remove();
+          for (const c of restoredClasses) c.el.className = c.className;
           for (const r of restoredIframes) {
             r.placeholder.remove();
             r.iframe.style.display = "";
