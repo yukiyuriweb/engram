@@ -36,6 +36,7 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
         self.store = store
         if let window, mainWindow !== window {
             mainWindow = window
+            store.undoManager = window.undoManager
             window.isReleasedWhenClosed = false
             if let closeObserver {
                 NotificationCenter.default.removeObserver(closeObserver)

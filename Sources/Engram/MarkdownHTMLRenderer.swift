@@ -7,6 +7,7 @@ enum MarkdownHTMLRenderer {
     static let assetScheme = "engram-asset"
     static let katexScheme = "engram-katex"
     static let mermaidScheme = "engram-mermaid"
+    static let hljsScheme = "engram-hljs"
 
     private static let youtubeRegex = try! NSRegularExpression(
         pattern: #"^https?://(?:(?:www\.)?youtube\.com/watch\?[^\s]*v=([A-Za-z0-9_-]{6,})|youtu\.be/([A-Za-z0-9_-]{6,}))(?:[^\s]*)$"#,
@@ -35,11 +36,14 @@ enum MarkdownHTMLRenderer {
         <head>
         <meta charset="utf-8">
         <meta name="color-scheme" content="light dark">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): \(mermaidScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme): \(hljsScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): \(mermaidScheme): \(hljsScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
         <title>\(titleHTML)</title>
         <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
+        <link rel="stylesheet" href="\(hljsScheme)://bundle/github.min.css" media="(prefers-color-scheme: light)">
+        <link rel="stylesheet" href="\(hljsScheme)://bundle/github-dark.min.css" media="(prefers-color-scheme: dark)">
         <script src="\(katexScheme)://bundle/katex.min.js"></script>
         <script src="\(mermaidScheme)://bundle/mermaid.min.js"></script>
+        <script src="\(hljsScheme)://bundle/highlight.min.js"></script>
         <style>
         :root {
           --font-size: \(clampedFont)px;
@@ -137,6 +141,10 @@ enum MarkdownHTMLRenderer {
           color: var(--muted);
           margin-bottom: 8px;
           user-select: none;
+        }
+        pre code.hljs {
+          background: transparent;
+          padding: 0;
         }
         code {
           font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
@@ -369,6 +377,11 @@ enum MarkdownHTMLRenderer {
                 .catch(() => { el.textContent = source; });
             });
           }
+          if (typeof window.hljs !== "undefined") {
+            for (const el of document.querySelectorAll("pre code")) {
+              try { window.hljs.highlightElement(el); } catch {}
+            }
+          }
           if (document.querySelector("blockquote.twitter-tweet")) {
             const s = document.createElement("script");
             s.src = "https://platform.twitter.com/widgets.js";
@@ -423,8 +436,9 @@ enum MarkdownHTMLRenderer {
                     continue
                 }
                 let langBadge = fence.lang.isEmpty ? "" : "<span class=\"code-lang\">\(escapeHTML(fence.lang))</span>"
+                let langClass = fence.lang.isEmpty ? "" : " class=\"language-\(escapeHTML(fence.lang))\""
                 let codeEscaped = escapeHTML(rawCode)
-                html.append("<pre>\(langBadge)<code>\(codeEscaped)</code></pre>")
+                html.append("<pre>\(langBadge)<code\(langClass)>\(codeEscaped)</code></pre>")
                 continue
             }
 

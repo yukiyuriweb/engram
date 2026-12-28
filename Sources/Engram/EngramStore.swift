@@ -51,7 +51,10 @@ final class EngramStore: ObservableObject {
 
     let rootURL: URL
     let readingState: ReadingStateStore
+    weak var undoManager: UndoManager?
     private let extractor = ArticleExtractor()
+    private var tomesWatcher: DirectoryWatcher?
+    private var suppressWatcherUntil: Date = .distantPast
     private var importTask: Task<Void, Never>?
     private var importQueue: [String] = []
     private var importTargetTome: Tome?
@@ -67,6 +70,24 @@ final class EngramStore: ObservableObject {
         self.feeds = resolvedState.state.feeds ?? []
         self.feedArticles = (resolvedState.state.feedArticles ?? []).sorted { $0.date > $1.date }
         reload()
+        tomesWatcher = DirectoryWatcher(url: TomeStore.tomesDirectory(root: rootURL)) { [weak self] in
+            guard let self, Date() > self.suppressWatcherUntil else { return }
+            self.reloadTomesOnly()
+        }
+    }
+
+    private func markLocalTomeWrite() {
+        suppressWatcherUntil = Date().addingTimeInterval(0.8)
+    }
+
+    private func reloadTomesOnly() {
+        let root = rootURL
+        Task {
+            let loadedTomes = await Task.detached(priority: .utility) {
+                TomeStore.loadAll(root: root)
+            }.value
+            self.tomes = loadedTomes
+        }
     }
 
     var selectedTome: Tome? {
@@ -325,24 +346,45 @@ final class EngramStore: ObservableObject {
         }
     }
 
-    func add(article: SavedArticleBundle, to tome: Tome) {
+    func add(article: SavedArticleBundle, to tome: Tome, registerUndo: Bool = true) {
+        markLocalTomeWrite()
         guard let updated = try? TomeStore.append(article: article, to: tome) else { return }
         replaceTome(updated)
         readingState.markTomeUsed(tome.id)
 
         // When moving an article into a specific Tome, remove it from Read Later automatically.
+        var removedFromReadLater: Tome?
         if !tome.isReadLater,
            let readLater = readLaterTome,
            readLater.entries.contains(where: { $0.articleID == article.id }),
            let updatedRL = try? TomeStore.remove(articleID: article.id, from: readLater) {
             replaceTome(updatedRL)
+            removedFromReadLater = updatedRL
+        }
+
+        if registerUndo, let undoManager {
+            let hadReadLater = removedFromReadLater != nil
+            undoManager.registerUndo(withTarget: self) { target in
+                target.remove(articleID: article.id, from: updated, registerUndo: false)
+                if hadReadLater, let rl = target.readLaterTome {
+                    target.add(article: article, to: rl, registerUndo: false)
+                }
+            }
+            undoManager.setActionName(String(localized: "Add to Tome"))
         }
         statusMessage = String(localized: "Added to “\(updated.title)”.")
     }
 
-    func remove(articleID: String, from tome: Tome) {
+    func remove(articleID: String, from tome: Tome, registerUndo: Bool = true) {
+        markLocalTomeWrite()
         guard let updated = try? TomeStore.remove(articleID: articleID, from: tome) else { return }
         replaceTome(updated)
+        if registerUndo, let undoManager, let bundle = articles.first(where: { $0.id == articleID }) {
+            undoManager.registerUndo(withTarget: self) { target in
+                target.add(article: bundle, to: updated, registerUndo: false)
+            }
+            undoManager.setActionName(String(localized: "Remove from Tome"))
+        }
     }
 
     func reorderTome(_ tome: Tome, fromOffsets: IndexSet, toOffset: Int) {

@@ -119,10 +119,12 @@ struct ArticleWebView: NSViewRepresentable {
         let handler = ArticleAssetSchemeHandler()
         let katexHandler = BundledResourceSchemeHandler(folder: "katex")
         let mermaidHandler = BundledResourceSchemeHandler(folder: "mermaid")
+        let hljsHandler = BundledResourceSchemeHandler(folder: "hljs")
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(handler, forURLScheme: MarkdownHTMLRenderer.assetScheme)
         config.setURLSchemeHandler(katexHandler, forURLScheme: MarkdownHTMLRenderer.katexScheme)
         config.setURLSchemeHandler(mermaidHandler, forURLScheme: MarkdownHTMLRenderer.mermaidScheme)
+        config.setURLSchemeHandler(hljsHandler, forURLScheme: MarkdownHTMLRenderer.hljsScheme)
         config.userContentController.add(context.coordinator, name: "scroll")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -130,6 +132,7 @@ struct ArticleWebView: NSViewRepresentable {
         context.coordinator.schemeHandler = handler
         context.coordinator.katexHandler = katexHandler
         context.coordinator.mermaidHandler = mermaidHandler
+        context.coordinator.hljsHandler = hljsHandler
         return webView
     }
 
@@ -162,6 +165,7 @@ struct ArticleWebView: NSViewRepresentable {
         var schemeHandler: ArticleAssetSchemeHandler?
         var katexHandler: BundledResourceSchemeHandler?
         var mermaidHandler: BundledResourceSchemeHandler?
+        var hljsHandler: BundledResourceSchemeHandler?
         var loadedArticleID: String?
         var loadedBody: String?
         var loadedFontSize: Double?
