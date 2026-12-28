@@ -17,6 +17,10 @@ enum MarkdownHTMLRenderer {
         pattern: #"^https?://(?:www\.|mobile\.)?(?:twitter|x)\.com/([^/\s]+)/status/(\d+)(?:[^\s]*)$"#,
         options: [.caseInsensitive]
     )
+    private static let tweetAttributionLinkRegex = try! NSRegularExpression(
+        pattern: #"\[[^\]]+\]\((https?://(?:www\.|mobile\.)?(?:twitter|x)\.com/[^/\s]+/status/\d+[^)\s]*)\)\s*$"#,
+        options: [.caseInsensitive]
+    )
 
     static func renderDocument(
         metadata: ArticleMetadata,
@@ -36,6 +40,7 @@ enum MarkdownHTMLRenderer {
         <head>
         <meta charset="utf-8">
         <meta name="color-scheme" content="light dark">
+        <meta name="referrer" content="strict-origin-when-cross-origin">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme): \(hljsScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): \(mermaidScheme): \(hljsScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
         <title>\(titleHTML)</title>
         <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
@@ -591,10 +596,31 @@ enum MarkdownHTMLRenderer {
             return "<blockquote class=\"callout-warning\">\(body)</blockquote>"
         }
 
-        // Check if the final non-empty line is a standalone tweet URL
-        if let last = quoteLines.last?.trimmingCharacters(in: .whitespaces),
-           let embed = renderStandaloneEmbed(last, fallbackLines: Array(quoteLines.dropLast()), articleID: articleID) {
-            return embed
+        // Check if the final non-empty line is a standalone tweet URL or an attribution link to a tweet status.
+        var trimmedQuoteLines = quoteLines
+        while let last = trimmedQuoteLines.last, last.trimmingCharacters(in: .whitespaces).isEmpty {
+            trimmedQuoteLines.removeLast()
+        }
+        if let last = trimmedQuoteLines.last?.trimmingCharacters(in: .whitespaces) {
+            if let embed = renderStandaloneEmbed(last, fallbackLines: Array(trimmedQuoteLines.dropLast()), articleID: articleID) {
+                return embed
+            }
+            let lastRange = NSRange(last.startIndex..., in: last)
+            if let match = tweetAttributionLinkRegex.firstMatch(in: last, range: lastRange),
+               let urlRange = Range(match.range(at: 1), in: last),
+               sanitizeURL(String(last[urlRange])) != nil {
+                let bodyHTML = trimmedQuoteLines
+                    .map { $0.trimmingCharacters(in: .whitespaces) }
+                    .map { $0.isEmpty ? "" : renderInline($0, articleID: articleID) }
+                    .joined(separator: "<br>")
+                return """
+                <div class="tweet-fallback">
+                  <blockquote class="twitter-tweet" style="border:none;margin:0;padding:0;color:inherit;">
+                    <p style="margin:0;">\(bodyHTML)</p>
+                  </blockquote>
+                </div>
+                """
+            }
         }
 
         let body = quoteLines.map { renderInline($0, articleID: articleID) }.joined(separator: "<br>")
@@ -662,7 +688,7 @@ enum MarkdownHTMLRenderer {
                 let videoID = String(trimmed[r])
                 return """
                 <div class="embed-youtube">
-                  <iframe src="https://www.youtube-nocookie.com/embed/\(escapeHTML(videoID))" allowfullscreen loading="lazy"></iframe>
+                  <iframe src="https://www.youtube-nocookie.com/embed/\(escapeHTML(videoID))" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen loading="lazy"></iframe>
                 </div>
                 """
             }

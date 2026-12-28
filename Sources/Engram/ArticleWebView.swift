@@ -153,7 +153,8 @@ struct ArticleWebView: NSViewRepresentable {
                 fontSize: fontSize,
                 linkCards: linkCards
             )
-            webView.loadHTMLString(html, baseURL: nil)
+            // A non-nil HTTPS baseURL ensures WKWebView sends a Referer header for YouTube embeds (avoiding Error 153).
+            webView.loadHTMLString(html, baseURL: URL(string: "https://engram.local/"))
             context.coordinator.loadedFontSize = fontSize
         } else if context.coordinator.loadedFontSize != fontSize {
             context.coordinator.loadedFontSize = fontSize

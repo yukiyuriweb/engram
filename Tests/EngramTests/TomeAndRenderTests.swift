@@ -271,6 +271,35 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertEqual(count, 2)
     }
 
+    func testTweetAttributionBlockquoteAndYouTubeEmbed() {
+        let meta = ArticleMetadata(
+            id: "embd1234",
+            title: "Embed Test",
+            url: "https://example.com/embed",
+            author: [],
+            site: "note",
+            published: nil,
+            saved: Date(),
+            conversion: .ok,
+            missing: []
+        )
+        let md = """
+        > Tweet body line
+        >
+        > — Author (@handle) [December 8, 2026](https://x.com/handle/status/2130437995266445642?ref_src=twsrc%5Etfw)
+
+        https://www.youtube.com/watch?v=S37PBC_Cvj4
+        """
+        let html = MarkdownHTMLRenderer.renderDocument(metadata: meta, markdown: md)
+        XCTAssertTrue(html.contains("class=\"tweet-fallback\""))
+        XCTAssertTrue(html.contains("class=\"twitter-tweet\""))
+        XCTAssertTrue(html.contains("https://x.com/handle/status/2130437995266445642?ref_src=twsrc%5Etfw"))
+        XCTAssertTrue(html.contains("platform.twitter.com/widgets.js"))
+        XCTAssertTrue(html.contains("https://www.youtube-nocookie.com/embed/S37PBC_Cvj4"))
+        XCTAssertTrue(html.contains("referrerpolicy=\"strict-origin-when-cross-origin\""))
+        XCTAssertTrue(html.contains("<meta name=\"referrer\" content=\"strict-origin-when-cross-origin\">"))
+    }
+
     func testStandaloneLinkRendersAsLinkCard() {
         let meta = ArticleMetadata(
             id: "card1234",
