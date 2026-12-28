@@ -36,6 +36,7 @@ interface SyncContextValue {
   config: PairingConfig | null;
   feeds: Feed[];
   articles: FeedArticle[];
+  keptReadKeys: ReadonlySet<string>;
   pendingReadCount: number;
   syncedAt: string | null;
   isSyncing: boolean;
@@ -45,6 +46,7 @@ interface SyncContextValue {
   syncNow: (overrideConfig?: PairingConfig) => Promise<boolean>;
   pingServer: (candidate: PairingConfig) => Promise<boolean>;
   markRead: (article: FeedArticle) => void;
+  markReadBatch: (articles: FeedArticle[], options?: { keepInList?: boolean }) => void;
   articleKey: (article: FeedArticle) => string;
 }
 
@@ -125,6 +127,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     readJSON<CachedSnapshot>(CACHE_KEY) ?? { feeds: [], articles: [], syncedAt: '' }
   );
   const [pendingKeys, setPendingKeys] = useState<string[]>(() => readJSON<string[]>(PENDING_KEY) ?? []);
+  const [keptReadKeys, setKeptReadKeys] = useState<Set<string>>(() => new Set());
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastError, setLastError] = useState<string | null>(null);
 
@@ -213,6 +216,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         };
         snapshotRef.current = nextSnapshot;
         setSnapshot(nextSnapshot);
+        setKeptReadKeys(new Set());
         writeJSON(CACHE_KEY, nextSnapshot);
         return true;
       } catch (error) {
@@ -245,32 +249,64 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     setSecretSync(TOKEN_KEY, '');
   }, []);
 
-  const markRead = useCallback(
-    (article: FeedArticle) => {
-      const key = articleKey(article);
-      markedDuringFetchRef.current?.add(key);
-      if (!article.read) {
+  const markReadBatch = useCallback(
+    (targets: FeedArticle[], options?: { keepInList?: boolean }) => {
+      const keepInList = options?.keepInList ?? true;
+      const unreadKeys = new Set<string>();
+      for (const article of targets) {
+        const key = articleKey(article);
+        markedDuringFetchRef.current?.add(key);
+        if (!article.read) {
+          unreadKeys.add(key);
+        }
+      }
+      if (unreadKeys.size > 0) {
         const nextSnapshot: CachedSnapshot = {
           ...snapshotRef.current,
-          articles: snapshotRef.current.articles.map((a) => (articleKey(a) === key ? { ...a, read: true } : a)),
+          articles: snapshotRef.current.articles.map((a) =>
+            unreadKeys.has(articleKey(a)) ? { ...a, read: true } : a
+          ),
         };
         snapshotRef.current = nextSnapshot;
         setSnapshot(nextSnapshot);
         writeJSON(CACHE_KEY, nextSnapshot);
-        if (!pendingRef.current.includes(key)) {
-          const nextPending = [...pendingRef.current, key];
+
+        if (keepInList) {
+          setKeptReadKeys((prev) => {
+            const next = new Set(prev);
+            for (const key of unreadKeys) next.add(key);
+            return next;
+          });
+        }
+
+        const existing = new Set(pendingRef.current);
+        const added: string[] = [];
+        for (const key of unreadKeys) {
+          if (!existing.has(key)) {
+            added.push(key);
+          }
+        }
+        if (added.length > 0) {
+          const nextPending = [...pendingRef.current, ...added];
           pendingRef.current = nextPending;
           setPendingKeys(nextPending);
           writeJSON(PENDING_KEY, nextPending);
         }
       }
-      if (configRef.current) {
+      if (configRef.current && pendingRef.current.length > 0) {
         void flushPendingReads(configRef.current).catch(() => {
           // Keep queued keys until next foreground/manual sync.
         });
       }
     },
     [flushPendingReads]
+  );
+
+  const markRead = useCallback(
+    (article: FeedArticle) => {
+      markReadBatch([article], { keepInList: true });
+    },
+    [markReadBatch]
   );
 
   useEffect(() => {
@@ -292,6 +328,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       config,
       feeds: snapshot.feeds,
       articles: snapshot.articles,
+      keptReadKeys,
       pendingReadCount: pendingKeys.length,
       syncedAt: snapshot.syncedAt || null,
       isSyncing,
@@ -301,9 +338,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       syncNow,
       pingServer,
       markRead,
+      markReadBatch,
       articleKey,
     }),
-    [config, snapshot, pendingKeys.length, isSyncing, lastError, saveConfig, clearConfig, syncNow, pingServer, markRead]
+    [config, snapshot, keptReadKeys, pendingKeys.length, isSyncing, lastError, saveConfig, clearConfig, syncNow, pingServer, markRead, markReadBatch]
   );
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

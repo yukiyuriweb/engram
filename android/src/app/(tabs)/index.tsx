@@ -1,6 +1,6 @@
 import * as Linking from 'expo-linking';
 import { useTheme } from 'expo-router';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { FeedArticle, useSync } from '@/lib/sync';
 
@@ -12,7 +12,20 @@ function formatShortDate(iso: string): string {
 
 export default function ArticlesScreen() {
   const { colors } = useTheme();
-  const { config, feeds, articles, pendingReadCount, isSyncing, lastError, syncNow, markRead, articleKey } = useSync();
+  const {
+    config,
+    feeds,
+    articles,
+    keptReadKeys,
+    pendingReadCount,
+    syncedAt,
+    isSyncing,
+    lastError,
+    syncNow,
+    markRead,
+    markReadBatch,
+    articleKey,
+  } = useSync();
 
   const feedTitleByURL = useMemo(() => {
     const map = new Map<string, string>();
@@ -20,12 +33,112 @@ export default function ArticlesScreen() {
     return map;
   }, [feeds]);
 
-  // Match Mac default: unread only, oldest first.
-  const unreadArticles = useMemo(() => {
+  // Match Mac default: unread (plus rows read during this view), oldest first.
+  const visibleArticles = useMemo(() => {
     return articles
-      .filter((a) => !a.read)
+      .filter((a) => !a.read || keptReadKeys.has(articleKey(a)))
       .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-  }, [articles]);
+  }, [articles, keptReadKeys, articleKey]);
+
+  const visibleArticlesRef = useRef<FeedArticle[]>(visibleArticles);
+  visibleArticlesRef.current = visibleArticles;
+
+  const markReadBatchRef = useRef(markReadBatch);
+  markReadBatchRef.current = markReadBatch;
+
+  const articleKeyRef = useRef(articleKey);
+  articleKeyRef.current = articleKey;
+
+  const currentFirstIndexRef = useRef(0);
+  const scrollStartIndexRef = useRef<number | null>(null);
+  const scrolledPastKeysRef = useRef<Set<string>>(new Set());
+  const scrollSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollEndGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const resetScrollTracking = useCallback(() => {
+    scrollStartIndexRef.current = null;
+    scrolledPastKeysRef.current.clear();
+    if (scrollSettleTimerRef.current) {
+      clearTimeout(scrollSettleTimerRef.current);
+      scrollSettleTimerRef.current = null;
+    }
+    if (scrollEndGraceTimerRef.current) {
+      clearTimeout(scrollEndGraceTimerRef.current);
+      scrollEndGraceTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleScrollStartClear = useCallback(() => {
+    if (scrollEndGraceTimerRef.current) {
+      clearTimeout(scrollEndGraceTimerRef.current);
+    }
+    scrollEndGraceTimerRef.current = setTimeout(() => {
+      scrollEndGraceTimerRef.current = null;
+      scrollStartIndexRef.current = null;
+    }, 250);
+  }, []);
+
+  useEffect(() => {
+    resetScrollTracking();
+  }, [syncedAt, resetScrollTracking]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollSettleTimerRef.current) {
+        clearTimeout(scrollSettleTimerRef.current);
+      }
+      if (scrollEndGraceTimerRef.current) {
+        clearTimeout(scrollEndGraceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 1 }).current;
+
+  const onViewableItemsChanged = useRef(
+    ({ viewableItems }: { viewableItems: Array<{ index?: number | null }> }) => {
+      let firstVisible: number | null = null;
+      for (const token of viewableItems) {
+        if (token.index != null && (firstVisible === null || token.index < firstVisible)) {
+          firstVisible = token.index;
+        }
+      }
+      if (firstVisible === null) return;
+      currentFirstIndexRef.current = firstVisible;
+
+      const start = scrollStartIndexRef.current;
+      if (start === null || firstVisible <= start) return;
+
+      const list = visibleArticlesRef.current;
+      const limit = Math.min(firstVisible, list.length);
+      for (let i = start; i < limit; i += 1) {
+        const item = list[i];
+        if (item && !item.read) {
+          scrolledPastKeysRef.current.add(articleKeyRef.current(item));
+        }
+      }
+      if (scrolledPastKeysRef.current.size === 0) return;
+
+      if (scrollSettleTimerRef.current) {
+        clearTimeout(scrollSettleTimerRef.current);
+      }
+      scrollSettleTimerRef.current = setTimeout(() => {
+        scrollSettleTimerRef.current = null;
+        const keys = scrolledPastKeysRef.current;
+        if (keys.size === 0) return;
+        const toMark = visibleArticlesRef.current.filter((a) => !a.read && keys.has(articleKeyRef.current(a)));
+        keys.clear();
+        if (toMark.length > 0) {
+          markReadBatchRef.current(toMark, { keepInList: true });
+        }
+      }, 400);
+    }
+  ).current;
+
+  const handleRefresh = useCallback(() => {
+    resetScrollTracking();
+    void syncNow();
+  }, [resetScrollTracking, syncNow]);
 
   const openArticle = (item: FeedArticle) => {
     try {
@@ -58,9 +171,26 @@ export default function ArticlesScreen() {
   return (
     <FlatList
       style={{ backgroundColor: colors.background }}
-      data={unreadArticles}
+      data={visibleArticles}
       keyExtractor={(item) => articleKey(item)}
-      refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={() => void syncNow()} />}
+      refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={handleRefresh} />}
+      onScrollBeginDrag={() => {
+        if (scrollEndGraceTimerRef.current) {
+          clearTimeout(scrollEndGraceTimerRef.current);
+          scrollEndGraceTimerRef.current = null;
+        }
+        scrollStartIndexRef.current = currentFirstIndexRef.current;
+      }}
+      onScrollEndDrag={(event) => {
+        if ((event.nativeEvent.velocity?.y ?? 0) === 0) {
+          scheduleScrollStartClear();
+        }
+      }}
+      onMomentumScrollEnd={() => {
+        scheduleScrollStartClear();
+      }}
+      viewabilityConfig={viewabilityConfig}
+      onViewableItemsChanged={onViewableItemsChanged}
       ListHeaderComponent={
         pendingReadCount > 0 || lastError ? (
           <View style={styles.bannerWrap}>
@@ -84,7 +214,11 @@ export default function ArticlesScreen() {
           onPress={() => openArticle(item)}
           style={({ pressed }) => [
             styles.row,
-            { backgroundColor: pressed ? colors.border : colors.card, borderColor: colors.border },
+            {
+              backgroundColor: pressed ? colors.border : colors.card,
+              borderColor: colors.border,
+              opacity: item.read ? 0.5 : 1,
+            },
           ]}
         >
           <Text numberOfLines={2} style={[styles.title, { color: colors.text }]}>

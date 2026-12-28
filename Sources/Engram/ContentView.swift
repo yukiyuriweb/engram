@@ -468,6 +468,14 @@ struct ContentView: View {
                 store.setFeedArticleRead(newKey, true)
             }
         }
+        .background(
+            ScrollPastReadObserver(
+                articles: store.visibleFeedArticles,
+                scopeKey: "\(String(describing: store.sidebarSelection))|\(store.feedUnreadOnly)|\(store.articlesOldestFirst)|\(store.searchQuery)|\(store.isRefreshingFeeds)"
+            ) { keys in
+                _ = store.markFeedArticlesRead(keys: keys, keepInList: true)
+            }
+        )
         .searchable(text: $store.searchQuery, prompt: String(localized: "Search feeds"))
         .overlay {
             if store.visibleFeedArticles.isEmpty {
@@ -1330,5 +1338,195 @@ private struct FeedTomePickerSheet: View {
             }
         }
         .padding(20)
+    }
+}
+
+/// Observes live scrolling on the enclosing SwiftUI `List`'s `NSTableView` and marks
+/// unread articles scrolled completely above the top edge as read after scrolling settles,
+/// matching Fount's behavior.
+private struct ScrollPastReadObserver: NSViewRepresentable {
+    let articles: [FeedArticle]
+    let scopeKey: String
+    let onScrolledPast: ([String]) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(articles: articles, scopeKey: scopeKey, onScrolledPast: onScrolledPast)
+    }
+
+    func makeNSView(context: Context) -> ObserverAnchorView {
+        let view = ObserverAnchorView()
+        let coordinator = context.coordinator
+        view.onAttach = { [weak coordinator] anchor in
+            coordinator?.attachIfNeeded(from: anchor)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: ObserverAnchorView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.articles = articles
+        coordinator.onScrolledPast = onScrolledPast
+        if coordinator.scopeKey != scopeKey {
+            coordinator.scopeKey = scopeKey
+            coordinator.resetScrollTracking()
+        }
+        coordinator.attachIfNeeded(from: nsView)
+    }
+
+    static func dismantleNSView(_ nsView: ObserverAnchorView, coordinator: Coordinator) {
+        nsView.onAttach = nil
+        coordinator.detach()
+    }
+
+    final class ObserverAnchorView: NSView {
+        var onAttach: ((NSView) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.window != nil else { return }
+                    self.onAttach?(self)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator {
+        var articles: [FeedArticle]
+        var scopeKey: String
+        var onScrolledPast: ([String]) -> Void
+
+        private weak var tableView: NSTableView?
+        private weak var scrollView: NSScrollView?
+        private var observers: [NSObjectProtocol] = []
+        private var liveScrollStartRow: Int?
+        private var scrolledPast: Set<String> = []
+        private var scrollSettleTimer: Timer?
+
+        init(articles: [FeedArticle], scopeKey: String, onScrolledPast: @escaping ([String]) -> Void) {
+            self.articles = articles
+            self.scopeKey = scopeKey
+            self.onScrolledPast = onScrolledPast
+        }
+
+        func attachIfNeeded(from anchor: NSView) {
+            guard scrollView == nil || tableView == nil, anchor.window != nil else { return }
+            guard let (table, scroll) = Self.findMatchingTable(near: anchor) else { return }
+            detach()
+            tableView = table
+            scrollView = scroll
+            let start = NotificationCenter.default.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: scroll,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let table = self.tableView, let scroll = self.scrollView else { return }
+                    self.liveScrollStartRow = self.firstVisibleRow(in: table, scrollView: scroll)
+                }
+            }
+            let didScroll = NotificationCenter.default.addObserver(
+                forName: NSScrollView.didLiveScrollNotification,
+                object: scroll,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleDidLiveScroll()
+                }
+            }
+            let end = NotificationCenter.default.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification,
+                object: scroll,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.liveScrollStartRow = nil
+                }
+            }
+            observers = [start, didScroll, end]
+        }
+
+        func resetScrollTracking() {
+            liveScrollStartRow = nil
+            scrolledPast.removeAll()
+            scrollSettleTimer?.invalidate()
+            scrollSettleTimer = nil
+        }
+
+        func detach() {
+            resetScrollTracking()
+            for token in observers {
+                NotificationCenter.default.removeObserver(token)
+            }
+            observers.removeAll()
+            tableView = nil
+            scrollView = nil
+        }
+
+        private func firstVisibleRow(in table: NSTableView, scrollView: NSScrollView) -> Int {
+            let clip = scrollView.contentView
+            let top = clip.bounds.minY + clip.contentInsets.top
+            guard top > 0 else { return 0 }
+            let row = table.row(at: NSPoint(x: 0, y: top))
+            return row >= 0 ? row : articles.count
+        }
+
+        private func handleDidLiveScroll() {
+            guard let table = tableView,
+                  let scroll = scrollView,
+                  let start = liveScrollStartRow,
+                  table.numberOfRows == articles.count,
+                  start < articles.count
+            else { return }
+            let first = min(firstVisibleRow(in: table, scrollView: scroll), articles.count)
+            guard first > start else { return }
+            scrolledPast.formUnion(articles[start..<first].lazy.filter { !$0.read }.map(\.key))
+            guard !scrolledPast.isEmpty else { return }
+            scrollSettleTimer?.invalidate()
+            scrollSettleTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    let keys = Array(self.scrolledPast)
+                    self.scrolledPast.removeAll()
+                    self.scrollSettleTimer = nil
+                    if !keys.isEmpty {
+                        self.onScrolledPast(keys)
+                    }
+                }
+            }
+        }
+
+        private static func findMatchingTable(near anchor: NSView) -> (NSTableView, NSScrollView)? {
+            let anchorRect = anchor.convert(anchor.bounds, to: nil)
+            var ancestor: NSView? = anchor.superview
+            var depth = 0
+            while let container = ancestor, depth < 8 {
+                if let match = findTable(in: container, matching: anchorRect) {
+                    return match
+                }
+                ancestor = container.superview
+                depth += 1
+            }
+            return nil
+        }
+
+        private static func findTable(in root: NSView, matching anchorRect: NSRect) -> (NSTableView, NSScrollView)? {
+            var queue: [NSView] = [root]
+            var index = 0
+            while index < queue.count {
+                let view = queue[index]
+                index += 1
+                if let scroll = view as? NSScrollView, let table = scroll.documentView as? NSTableView {
+                    let rect = scroll.convert(scroll.bounds, to: nil)
+                    if abs(rect.midX - anchorRect.midX) < 40 && abs(rect.width - anchorRect.width) < 40 {
+                        return (table, scroll)
+                    }
+                }
+                queue.append(contentsOf: view.subviews)
+            }
+            return nil
+        }
     }
 }
