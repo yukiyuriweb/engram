@@ -12,6 +12,7 @@ struct ContentView: View {
     @State private var feedURLInput = ""
     @State private var showingOPMLImporter = false
     @State private var showingFolderImporter = false
+    @AppStorage("sidebarFeedsExpanded") private var feedsExpanded = false
     @State private var showingBatchImportSheet = false
     @State private var showingCalendarImportSheet = false
     @State private var showingSyncPairingSheet = false
@@ -410,35 +411,48 @@ struct ContentView: View {
                     }
                 }
 
-                ForEach(store.sortedFeeds) { feed in
-                    let unread = store.unreadCount(forFeed: feed.url)
-                    Label {
-                        HStack {
-                            Text(feed.title)
-                                .lineLimit(1)
-                            Spacer()
-                            if unread > 0 {
-                                Text("\(unread)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+                if !store.sortedFeeds.isEmpty {
+                    DisclosureGroup(isExpanded: $feedsExpanded) {
+                        ForEach(store.sortedFeeds) { feed in
+                            let unread = store.unreadCount(forFeed: feed.url)
+                            Label {
+                                HStack {
+                                    Text(feed.title)
+                                        .lineLimit(1)
+                                    Spacer()
+                                    if unread > 0 {
+                                        Text("\(unread)")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+                            } icon: {
+                                Image(systemName: feed.looksDead ? "xmark.octagon" : (store.feedErrors[feed.url] != nil ? "exclamationmark.triangle" : "dot.radiowaves.up.forward"))
+                                    .foregroundStyle(feed.looksDead ? Color.red : (store.feedErrors[feed.url] != nil ? Color.orange : Color.secondary))
+                            }
+                            .tag(SidebarSelection.feed(feed.url))
+                            .contextMenu {
+                                Button(String(localized: "Mark All as Read")) {
+                                    store.markAllFeedArticlesRead(feedURL: feed.url)
+                                }
+                                Button(String(localized: "Copy Feed URL")) {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(feed.url, forType: .string)
+                                }
+                                Divider()
+                                Button(String(localized: "Unsubscribe"), role: .destructive) {
+                                    store.unsubscribeFeed(feed.url)
+                                }
                             }
                         }
-                    } icon: {
-                        Image(systemName: feed.looksDead ? "xmark.octagon" : (store.feedErrors[feed.url] != nil ? "exclamationmark.triangle" : "dot.radiowaves.up.forward"))
-                            .foregroundStyle(feed.looksDead ? Color.red : (store.feedErrors[feed.url] != nil ? Color.orange : Color.secondary))
-                    }
-                    .tag(SidebarSelection.feed(feed.url))
-                    .contextMenu {
-                        Button(String(localized: "Mark All as Read")) {
-                            store.markAllFeedArticlesRead(feedURL: feed.url)
-                        }
-                        Button(String(localized: "Copy Feed URL")) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(feed.url, forType: .string)
-                        }
-                        Divider()
-                        Button(String(localized: "Unsubscribe"), role: .destructive) {
-                            store.unsubscribeFeed(feed.url)
+                    } label: {
+                        HStack {
+                            Text(String(localized: "Subscriptions"))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(store.sortedFeeds.count)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }
