@@ -41,7 +41,6 @@ struct ContentView: View {
                 } label: {
                     Label(String(localized: "Save URL"), systemImage: "plus")
                 }
-                .keyboardShortcut("n", modifiers: .command)
                 .help(String(localized: "Save Article from URL (⌘N)"))
                 .disabled(store.isWorking)
             }
@@ -216,6 +215,53 @@ struct ContentView: View {
                 .padding(.vertical, 6)
                 .background(.bar)
             }
+        }
+        .onAppear {
+            wireCommandActions()
+        }
+    }
+
+    private func wireCommandActions() {
+        store.onShowSaveURLSheet = {
+            urlInput = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !urlInput.hasPrefix("http") { urlInput = "" }
+            showingAddURLSheet = true
+        }
+        store.onShowAddFeedSheet = {
+            feedURLInput = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !feedURLInput.hasPrefix("http") { feedURLInput = "" }
+            showingAddFeedSheet = true
+        }
+        store.onShowOPMLImporter = {
+            showingOPMLImporter = true
+        }
+        store.onShowBatchImportSheet = {
+            showingBatchImportSheet = true
+        }
+        store.onShowCalendarImportSheet = {
+            showingCalendarImportSheet = true
+        }
+        store.onShowNewTomeSheet = {
+            newTomeName = ""
+            showingNewTomeSheet = true
+        }
+        store.onShowAddToTome = {
+            if store.sidebarSelection?.isFeedScope == true {
+                if let feedArticle = store.selectedFeedArticle {
+                    pickingTomeForFeedArticle = feedArticle
+                }
+            } else if let article = store.selectedArticle {
+                pickingTomeForArticle = article
+            }
+        }
+        store.onSaveCurrentFeedArticleToReadLater = {
+            if let feedArticle = store.selectedFeedArticle {
+                store.saveFeedArticle(feedArticle, to: store.readLaterTome, liveWebView: feedWebHolder.webView)
+            }
+        }
+        store.onToggleArticleOnly = {
+            FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
+            articleOnlyEnabled = ArticleOnly.isEnabled
         }
     }
 
@@ -539,7 +585,6 @@ struct ContentView: View {
                             } label: {
                                 Label(String(localized: "Previous"), systemImage: "chevron.up")
                             }
-                            .keyboardShortcut("k", modifiers: [])
                             .help(String(localized: "Previous Article (K)"))
 
                             Button {
@@ -547,7 +592,6 @@ struct ContentView: View {
                             } label: {
                                 Label(String(localized: "Next"), systemImage: "chevron.down")
                             }
-                            .keyboardShortcut("j", modifiers: [])
                             .help(String(localized: "Next Article (J)"))
 
                             Button {
@@ -555,7 +599,6 @@ struct ContentView: View {
                             } label: {
                                 Label(String(localized: "Save to Read Later"), systemImage: "bookmark")
                             }
-                            .keyboardShortcut("l", modifiers: [])
                             .help(String(localized: "Save to Read Later (L)"))
 
                             Button {
@@ -563,7 +606,6 @@ struct ContentView: View {
                             } label: {
                                 Label(String(localized: "Add to Tome"), systemImage: "book.closed")
                             }
-                            .keyboardShortcut("t", modifiers: [])
                             .help(String(localized: "Add to Tome (T)"))
 
                             Button {
@@ -574,7 +616,6 @@ struct ContentView: View {
                                     systemImage: feedArticle.read ? "circle" : "checkmark.circle"
                                 )
                             }
-                            .keyboardShortcut("m", modifiers: [])
                             .help(feedArticle.read ? String(localized: "Mark as Unread (M)") : String(localized: "Mark as Read (M)"))
 
                             Button {
@@ -586,7 +627,6 @@ struct ContentView: View {
                                     systemImage: articleOnlyEnabled ? "doc.plaintext.fill" : "doc.plaintext"
                                 )
                             }
-                            .keyboardShortcut("r", modifiers: [.command, .shift])
                             .help(articleOnlyEnabled ? String(localized: "Show Full Page (⇧⌘R)") : String(localized: "Article Only (⇧⌘R)"))
 
                             Button {
@@ -596,7 +636,6 @@ struct ContentView: View {
                             } label: {
                                 Label(String(localized: "Open in Browser"), systemImage: "safari")
                             }
-                            .keyboardShortcut("o", modifiers: [])
                             .help(String(localized: "Open in Browser (O)"))
                         }
                     }
@@ -744,7 +783,6 @@ private struct ArticleReaderView: View {
                 } label: {
                     Label(String(localized: "Previous"), systemImage: "chevron.up")
                 }
-                .keyboardShortcut(.leftArrow, modifiers: [])
                 .help(String(localized: "Previous Article (←)"))
 
                 Button {
@@ -752,13 +790,11 @@ private struct ArticleReaderView: View {
                 } label: {
                     Label(String(localized: "Next"), systemImage: "chevron.down")
                 }
-                .keyboardShortcut(.rightArrow, modifiers: [])
                 .help(String(localized: "Next Article (→)"))
 
                 Button(action: onAddToTome) {
                     Label(String(localized: "Add to Tome"), systemImage: "book.closed")
                 }
-                .keyboardShortcut("t", modifiers: [])
                 .help(String(localized: "Add to Tome (T)"))
 
                 Button {
@@ -769,7 +805,6 @@ private struct ArticleReaderView: View {
                 } label: {
                     Label(String(localized: "Save to Read Later"), systemImage: "bookmark")
                 }
-                .keyboardShortcut("l", modifiers: [])
                 .help(String(localized: "Save to Read Later (L)"))
 
                 let isFinished = store.progress(for: article.id).status == .finished
@@ -781,14 +816,13 @@ private struct ArticleReaderView: View {
                         systemImage: isFinished ? "checkmark.circle.fill" : "checkmark.circle"
                     )
                 }
-                .help(isFinished ? String(localized: "Mark as Unread") : String(localized: "Mark as Finished"))
+                .help(isFinished ? String(localized: "Mark as Unread (M)") : String(localized: "Mark as Finished (M)"))
 
                 Button {
                     store.adjustFontSize(by: -1)
                 } label: {
                     Label(String(localized: "Smaller Text"), systemImage: "textformat.size.smaller")
                 }
-                .keyboardShortcut("-", modifiers: .command)
                 .help(String(localized: "Smaller Text (⌘-)"))
 
                 Button {
@@ -796,7 +830,6 @@ private struct ArticleReaderView: View {
                 } label: {
                     Label(String(localized: "Bigger Text"), systemImage: "textformat.size.larger")
                 }
-                .keyboardShortcut("+", modifiers: .command)
                 .help(String(localized: "Bigger Text (⌘+)"))
 
                 Button {

@@ -161,3 +161,12 @@
 "Open at Login" = "ログイン時に開く";
 "Quit Engram" = "Engram を終了";
 "%lld unread" = "未読 %lld 件";
+
+/* App menu */
+"Article" = "記事";
+"Save URL…" = "URL を保存…";
+"Previous Article" = "前の記事";
+"Next Article" = "次の記事";
+"Show Full Page" = "ページ全体を表示";
+"Mark as Unread (M)" = "未読にする（M）";
+"Mark as Finished (M)" = "読み終えたにする（M）";

@@ -52,6 +52,18 @@ final class EngramStore: ObservableObject {
     let rootURL: URL
     let readingState: ReadingStateStore
     weak var undoManager: UndoManager?
+
+    // View-wired actions for menus and single-key shortcuts.
+    var onShowSaveURLSheet: (() -> Void)?
+    var onShowAddFeedSheet: (() -> Void)?
+    var onShowOPMLImporter: (() -> Void)?
+    var onShowBatchImportSheet: (() -> Void)?
+    var onShowCalendarImportSheet: (() -> Void)?
+    var onShowNewTomeSheet: (() -> Void)?
+    var onShowAddToTome: (() -> Void)?
+    var onSaveCurrentFeedArticleToReadLater: (() -> Void)?
+    var onToggleArticleOnly: (() -> Void)?
+
     private let extractor = ArticleExtractor()
     private var tomesWatcher: DirectoryWatcher?
     private var suppressWatcherUntil: Date = .distantPast

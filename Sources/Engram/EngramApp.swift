@@ -6,11 +6,13 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
     private var menuBar: MenuBarController?
     private weak var mainWindow: NSWindow?
     private var closeObserver: NSObjectProtocol?
+    private var keyMonitor: Any?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             ContentBlocker.shared.prepare()
             setUpMenuBarIfReady()
+            installKeyMonitor()
         }
     }
 
@@ -27,7 +29,105 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
+            if let keyMonitor {
+                NSEvent.removeMonitor(keyMonitor)
+                self.keyMonitor = nil
+            }
             store?.saveNow()
+        }
+    }
+
+    @MainActor
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self else { return event }
+                return self.handleSingleKeyShortcut(event) ? nil : event
+            }
+        }
+    }
+
+    @MainActor
+    private func handleSingleKeyShortcut(_ event: NSEvent) -> Bool {
+        guard let store,
+              let window = event.window,
+              window === mainWindow || window.canBecomeMain,
+              window.attachedSheet == nil,
+              !(window.firstResponder is NSTextView)
+        else { return false }
+
+        let relevantModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard relevantModifiers.isEmpty else { return false }
+
+        let isFeed = store.sidebarSelection?.isFeedScope == true
+        let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+
+        // Arrow keys for saved article navigation
+        if !isFeed {
+            if event.keyCode == 123 { // Left arrow
+                guard store.selectedArticle != nil else { return false }
+                store.selectAdjacentArticle(delta: -1)
+                return true
+            }
+            if event.keyCode == 124 { // Right arrow
+                guard store.selectedArticle != nil else { return false }
+                store.selectAdjacentArticle(delta: 1)
+                return true
+            }
+        }
+
+        switch key {
+        case "j":
+            guard isFeed, !store.visibleFeedArticles.isEmpty else { return false }
+            store.selectAdjacentFeedArticle(delta: 1)
+            return true
+        case "k":
+            guard isFeed, !store.visibleFeedArticles.isEmpty else { return false }
+            store.selectAdjacentFeedArticle(delta: -1)
+            return true
+        case "l":
+            if isFeed {
+                guard store.selectedFeedArticle != nil else { return false }
+                store.onSaveCurrentFeedArticleToReadLater?()
+                return true
+            } else {
+                guard let article = store.selectedArticle, let readLater = store.readLaterTome else { return false }
+                store.add(article: article, to: readLater)
+                store.selectAdjacentArticle(delta: 1)
+                return true
+            }
+        case "t":
+            if isFeed {
+                guard store.selectedFeedArticle != nil else { return false }
+            } else {
+                guard store.selectedArticle != nil else { return false }
+            }
+            store.onShowAddToTome?()
+            return true
+        case "m":
+            if isFeed {
+                guard let item = store.selectedFeedArticle else { return false }
+                store.setFeedArticleRead(item.key, !item.read)
+                return true
+            } else {
+                guard let article = store.selectedArticle else { return false }
+                let status = store.progress(for: article.id).status
+                store.setReadingStatus(status == .finished ? .unread : .finished, for: article.id)
+                return true
+            }
+        case "o":
+            if isFeed {
+                guard let item = store.selectedFeedArticle, let url = URL(string: item.link) else { return false }
+                NSWorkspace.shared.open(url)
+                return true
+            } else {
+                guard let article = store.selectedArticle, let url = URL(string: article.metadata.url) else { return false }
+                NSWorkspace.shared.open(url)
+                return true
+            }
+        default:
+            return false
         }
     }
 
@@ -109,5 +209,186 @@ struct EngramApp: App {
                 }
         }
         .defaultSize(width: 1280, height: 820)
+        .commands {
+            EngramCommands(store: store)
+        }
+    }
+}
+
+private struct EngramCommands: Commands {
+    @ObservedObject var store: EngramStore
+
+    private var isFeedScope: Bool {
+        store.sidebarSelection?.isFeedScope == true
+    }
+
+    private var hasSelection: Bool {
+        isFeedScope ? store.selectedFeedArticle != nil : store.selectedArticle != nil
+    }
+
+    var body: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button(String(localized: "Save URL…")) {
+                store.onShowSaveURLSheet?()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(store.isWorking)
+
+            Button(String(localized: "New Tome…")) {
+                store.onShowNewTomeSheet?()
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button(String(localized: "Add Feed…")) {
+                store.onShowAddFeedSheet?()
+            }
+
+            Button(String(localized: "Import OPML…")) {
+                store.onShowOPMLImporter?()
+            }
+
+            Button(String(localized: "Add Multiple URLs…")) {
+                store.onShowBatchImportSheet?()
+            }
+
+            Button(String(localized: "Import Advent Calendar…")) {
+                store.onShowCalendarImportSheet?()
+            }
+
+            Divider()
+
+            Button(isFeedScope ? String(localized: "Refresh Feeds") : String(localized: "Reload")) {
+                if isFeedScope {
+                    store.refreshFeeds()
+                } else {
+                    store.reload()
+                }
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .disabled(store.isRefreshingFeeds)
+        }
+
+        CommandMenu(String(localized: "Article")) {
+            if isFeedScope {
+                Button(String(localized: "Previous Article")) {
+                    store.selectAdjacentFeedArticle(delta: -1)
+                }
+                .keyboardShortcut("k", modifiers: [])
+                .disabled(store.visibleFeedArticles.isEmpty)
+
+                Button(String(localized: "Next Article")) {
+                    store.selectAdjacentFeedArticle(delta: 1)
+                }
+                .keyboardShortcut("j", modifiers: [])
+                .disabled(store.visibleFeedArticles.isEmpty)
+            } else {
+                Button(String(localized: "Previous Article")) {
+                    store.selectAdjacentArticle(delta: -1)
+                }
+                .keyboardShortcut(.leftArrow, modifiers: [])
+                .disabled(store.selectedArticle == nil)
+
+                Button(String(localized: "Next Article")) {
+                    store.selectAdjacentArticle(delta: 1)
+                }
+                .keyboardShortcut(.rightArrow, modifiers: [])
+                .disabled(store.selectedArticle == nil)
+            }
+
+            Divider()
+
+            Button(String(localized: "Save to Read Later")) {
+                if isFeedScope {
+                    store.onSaveCurrentFeedArticleToReadLater?()
+                } else if let article = store.selectedArticle, let readLater = store.readLaterTome {
+                    store.add(article: article, to: readLater)
+                    store.selectAdjacentArticle(delta: 1)
+                }
+            }
+            .keyboardShortcut("l", modifiers: [])
+            .disabled(!hasSelection)
+
+            Button(String(localized: "Add to Tome…")) {
+                store.onShowAddToTome?()
+            }
+            .keyboardShortcut("t", modifiers: [])
+            .disabled(!hasSelection)
+
+            if isFeedScope {
+                let isRead = store.selectedFeedArticle?.read ?? false
+                Button(isRead ? String(localized: "Mark as Unread") : String(localized: "Mark as Read")) {
+                    if let item = store.selectedFeedArticle {
+                        store.setFeedArticleRead(item.key, !item.read)
+                    }
+                }
+                .keyboardShortcut("m", modifiers: [])
+                .disabled(!hasSelection)
+            } else {
+                let isFinished = store.selectedArticle.map { store.progress(for: $0.id).status == .finished } ?? false
+                Button(isFinished ? String(localized: "Mark as Unread") : String(localized: "Mark as Finished")) {
+                    if let article = store.selectedArticle {
+                        store.setReadingStatus(isFinished ? .unread : .finished, for: article.id)
+                    }
+                }
+                .keyboardShortcut("m", modifiers: [])
+                .disabled(!hasSelection)
+            }
+
+            Divider()
+
+            if !isFeedScope {
+                Button(String(localized: "Re-fetch")) {
+                    if let article = store.selectedArticle {
+                        store.refetch(article)
+                    }
+                }
+                .disabled(store.selectedArticle == nil || store.isWorking)
+            }
+
+            Button(isFeedScope ? String(localized: "Open in Browser") : String(localized: "Open Original Page")) {
+                if isFeedScope {
+                    if let item = store.selectedFeedArticle, let url = URL(string: item.link) {
+                        NSWorkspace.shared.open(url)
+                    }
+                } else {
+                    if let article = store.selectedArticle, let url = URL(string: article.metadata.url) {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+            .keyboardShortcut("o", modifiers: [])
+            .disabled(!hasSelection)
+        }
+
+        CommandGroup(after: .toolbar) {
+            Divider()
+
+            if isFeedScope {
+                Button(ArticleOnly.isEnabled ? String(localized: "Show Full Page") : String(localized: "Article Only")) {
+                    store.onToggleArticleOnly?()
+                }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(store.selectedFeedArticle == nil)
+            } else {
+                Button(String(localized: "Bigger Text")) {
+                    store.adjustFontSize(by: 1)
+                }
+                .keyboardShortcut("+", modifiers: .command)
+                .disabled(store.selectedArticle == nil)
+
+                Button(String(localized: "Smaller Text")) {
+                    store.adjustFontSize(by: -1)
+                }
+                .keyboardShortcut("-", modifiers: .command)
+                .disabled(store.selectedArticle == nil)
+
+                Button(store.showRawMarkdown ? String(localized: "Reader View") : String(localized: "Markdown Source")) {
+                    store.showRawMarkdown.toggle()
+                }
+                .disabled(store.selectedArticle == nil)
+            }
+        }
     }
 }
