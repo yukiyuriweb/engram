@@ -12,6 +12,9 @@ export default function SettingsScreen() {
   const [serverURL, setServerURL] = useState(config?.serverURL ?? '');
   const [token, setToken] = useState(config?.token ?? '');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [isTesting, setIsTesting] = useState(false);
+
+  const busy = isSyncing || isTesting;
 
   const applyPairingRaw = async (raw: string) => {
     const parsed = parsePairingURL(raw);
@@ -19,11 +22,18 @@ export default function SettingsScreen() {
       Alert.alert('無効な QR / URL', 'engram-sync://pair 形式の QR コードを読み取ってください。');
       return;
     }
+    setIsTesting(true);
+    const reachable = await pingServer(parsed);
+    setIsTesting(false);
+    if (!reachable) {
+      Alert.alert('接続できませんでした', 'URL・トークンと Tailscale の接続状態を確認してください。');
+      return;
+    }
     setServerURL(parsed.serverURL);
     setToken(parsed.token);
     saveConfig(parsed);
     const ok = await syncNow(parsed);
-    Alert.alert(ok ? '接続しました' : '接続に失敗しました', ok ? 'Mac と同期しました。' : 'Tailscale がオンか確認してください。');
+    Alert.alert(ok ? '接続しました' : '同期に失敗しました', ok ? 'Mac と同期しました。' : '接続は確認できましたが同期に失敗しました。');
   };
 
   const handleSaveAndSync = async () => {
@@ -44,7 +54,9 @@ export default function SettingsScreen() {
       return;
     }
     const candidate = { serverURL: cleanURL, token: cleanToken };
+    setIsTesting(true);
     const reachable = await pingServer(candidate);
+    setIsTesting(false);
     if (!reachable) {
       Alert.alert('接続できませんでした', 'URL・トークンと Tailscale の接続状態を確認してください。');
       return;
@@ -90,8 +102,8 @@ export default function SettingsScreen() {
           onChangeText={setToken}
         />
 
-        <Pressable style={styles.secondaryButton} onPress={() => void handleSaveAndSync()} disabled={isSyncing}>
-          <Text style={styles.secondaryButtonText}>{isSyncing ? '同期中…' : '保存して同期'}</Text>
+        <Pressable style={styles.secondaryButton} onPress={() => void handleSaveAndSync()} disabled={busy}>
+          <Text style={styles.secondaryButtonText}>{isTesting ? '接続確認中…' : isSyncing ? '同期中…' : '保存して同期'}</Text>
         </Pressable>
 
         <View style={styles.statusBlock}>
