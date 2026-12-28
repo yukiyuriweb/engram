@@ -880,6 +880,9 @@ final class EngramStore: ObservableObject {
 
     func unsubscribeFeed(_ feedURL: String) {
         feeds.removeAll { $0.url == feedURL }
+        for article in feedArticles where article.feed == feedURL {
+            keptReadFeedKeys.remove(article.key)
+        }
         feedArticles.removeAll { $0.feed == feedURL }
         feedErrors[feedURL] = nil
         if case .feed(let current) = sidebarSelection, current == feedURL {
@@ -901,10 +904,17 @@ final class EngramStore: ObservableObject {
     }
 
     func markAllFeedArticlesRead(feedURL: String?) {
-        for i in feedArticles.indices where feedURL == nil || feedArticles[i].feed == feedURL {
-            feedArticles[i].read = true
+        if let feedURL {
+            for i in feedArticles.indices where feedArticles[i].feed == feedURL {
+                feedArticles[i].read = true
+                keptReadFeedKeys.remove(feedArticles[i].key)
+            }
+        } else {
+            for i in feedArticles.indices {
+                feedArticles[i].read = true
+            }
+            keptReadFeedKeys.removeAll()
         }
-        keptReadFeedKeys.removeAll()
         readingState.updateFeeds(feeds, articles: feedArticles)
     }
 
