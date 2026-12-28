@@ -9,7 +9,7 @@ final class ContentBlocker {
 
     private static let enabledKey = "blockAds"
     /// Bump the version suffix whenever the rule list changes so WebKit recompiles it.
-    private static let ruleListIdentifier = "local.engram.adblock.v1"
+    private static let ruleListIdentifier = "local.engram.adblock.v2"
 
     private var compiledList: WKContentRuleList?
     private var compilingTask: Task<WKContentRuleList?, Never>?
@@ -282,9 +282,9 @@ final class ContentBlocker {
         ".colBoxAd",
         "#masterAd",
         ".imp-ad",
-        "[data-ad-unit]",
-        "[data-ad-region]",
-        "[data-ad-name]",
+        "[data-ad-unit]:not(article):not(main):not([data-ad-unit=\"\"])",
+        "[data-ad-region]:not(article):not(main):not([data-ad-region=\"\"])",
+        "[data-ad-name]:not(article):not(main):not([data-ad-name=\"\"])",
         "[aria-label=\"Advertisement\"]",
         "[aria-label=\"Sponsored\"]",
         "[aria-label=\"広告\"]",
