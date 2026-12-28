@@ -80,6 +80,10 @@ struct FeedWebView: NSViewRepresentable {
         webView.evaluateJavaScript(ArticleOnly.updateScript, in: nil, in: .defaultClient)
     }
 
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: "engramFocus")
+    }
+
     func updateNSView(_ webView: WKWebView, context: Context) {
         holder.webView = webView
         if context.coordinator.loadedURL != urlString, let url = URL(string: urlString) {

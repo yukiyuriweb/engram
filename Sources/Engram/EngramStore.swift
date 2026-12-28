@@ -391,13 +391,20 @@ final class EngramStore: ObservableObject {
 
         if registerUndo, (didAdd || removedFromReadLater != nil), let undoManager {
             let hadReadLater = removedFromReadLater != nil
+            let tomeID = updated.id
             undoManager.registerUndo(withTarget: self) { target in
-                if didAdd {
-                    target.remove(articleID: article.id, from: updated, registerUndo: true)
+                if didAdd, let currentTome = target.tomes.first(where: { $0.id == tomeID }) {
+                    target.remove(articleID: article.id, from: currentTome, registerUndo: false)
                 }
                 if hadReadLater, let rl = target.readLaterTome {
-                    target.add(article: article, to: rl, registerUndo: true)
+                    target.add(article: article, to: rl, registerUndo: false)
                 }
+                target.undoManager?.registerUndo(withTarget: target) { redoTarget in
+                    if let currentTome = redoTarget.tomes.first(where: { $0.id == tomeID }) {
+                        redoTarget.add(article: article, to: currentTome, registerUndo: true)
+                    }
+                }
+                target.undoManager?.setActionName(String(localized: "Add to Tome"))
             }
             undoManager.setActionName(String(localized: "Add to Tome"))
         }
@@ -410,8 +417,11 @@ final class EngramStore: ObservableObject {
         let didRemove = updated.entries.count < tome.entries.count
         replaceTome(updated)
         if registerUndo, didRemove, let undoManager, let bundle = articles.first(where: { $0.id == articleID }) {
+            let tomeID = updated.id
             undoManager.registerUndo(withTarget: self) { target in
-                target.add(article: bundle, to: updated, registerUndo: true)
+                if let currentTome = target.tomes.first(where: { $0.id == tomeID }) {
+                    target.add(article: bundle, to: currentTome, registerUndo: true)
+                }
             }
             undoManager.setActionName(String(localized: "Remove from Tome"))
         }
@@ -678,6 +688,7 @@ final class EngramStore: ObservableObject {
     /// Saves an RSS feed article as a durable Markdown bundle (reusing the loaded web view when available),
     /// adds it to `targetTome`, marks it read, and advances to the next feed article.
     func saveFeedArticle(_ article: FeedArticle, to targetTome: Tome?, liveWebView: WKWebView? = nil) {
+        guard !isWorking else { return }
         let root = rootURL
         setFeedArticleRead(article.key, true)
         isWorking = true

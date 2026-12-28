@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// Serves only the active article's `./assets/` directory via `engram-asset://article/<name>`,
+/// Serves only the active article's `./assets/` directory via `engram-asset://<articleID>/<name>`,
 /// preventing rendered HTML from reading any other file in the Vault or filesystem.
 final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     private static let allowedExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
