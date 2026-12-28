@@ -38,9 +38,39 @@ final class LocalSyncServer: @unchecked Sendable {
         var fetchAsset: @Sendable (String, String) async -> (Data, String)?
     }
 
+    struct SyncFeedArticle: Codable, Sendable {
+        var id: String
+        var feed: String
+        var title: String
+        var link: String
+        var date: Date
+        /// Derived from `readAt != nil` for compatibility with Android clients.
+        var read: Bool
+        var readAt: Date?
+        var image: String?
+        var excerpt: String?
+
+        init(_ article: FeedArticle) {
+            self.id = article.id
+            self.feed = article.feed
+            self.title = article.title
+            self.link = article.link
+            self.date = article.date
+            self.read = article.read
+            self.readAt = article.readAt
+            self.image = article.image
+            self.excerpt = article.excerpt
+        }
+    }
+
     struct FeedsPayload: Codable, Sendable {
         var feeds: [Feed]
-        var articles: [FeedArticle]
+        var articles: [SyncFeedArticle]
+
+        init(feeds: [Feed], articles: [FeedArticle]) {
+            self.feeds = feeds
+            self.articles = articles.map(SyncFeedArticle.init)
+        }
     }
 
     struct TomeSummary: Codable, Sendable {

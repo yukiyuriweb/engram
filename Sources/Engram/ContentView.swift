@@ -1469,8 +1469,17 @@ private struct ScrollPastReadObserver: NSViewRepresentable {
             let clip = scrollView.contentView
             let top = clip.bounds.minY + clip.contentInsets.top
             guard top > 0 else { return 0 }
-            let row = table.row(at: NSPoint(x: 0, y: top))
-            return row >= 0 ? row : articles.count
+            let visibleHeight = max(1, clip.bounds.height - clip.contentInsets.top - clip.contentInsets.bottom)
+            let visibleRect = NSRect(x: table.bounds.minX, y: top, width: table.bounds.width, height: visibleHeight)
+            let range = table.rows(in: visibleRect)
+            if range.length > 0 {
+                return min(range.location, articles.count)
+            }
+            let lastIndex = table.numberOfRows - 1
+            if lastIndex >= 0 && top > table.rect(ofRow: lastIndex).maxY {
+                return articles.count
+            }
+            return 0
         }
 
         private func handleDidLiveScroll() {
@@ -1500,6 +1509,7 @@ private struct ScrollPastReadObserver: NSViewRepresentable {
 
         private static func findMatchingTable(near anchor: NSView) -> (NSTableView, NSScrollView)? {
             let anchorRect = anchor.convert(anchor.bounds, to: nil)
+            guard anchorRect.width > 0, anchorRect.height > 0 else { return nil }
             var ancestor: NSView? = anchor.superview
             var depth = 0
             while let container = ancestor, depth < 8 {
@@ -1513,14 +1523,20 @@ private struct ScrollPastReadObserver: NSViewRepresentable {
         }
 
         private static func findTable(in root: NSView, matching anchorRect: NSRect) -> (NSTableView, NSScrollView)? {
+            let anchorCenter = NSPoint(x: anchorRect.midX, y: anchorRect.midY)
             var queue: [NSView] = [root]
             var index = 0
             while index < queue.count {
                 let view = queue[index]
                 index += 1
                 if let scroll = view as? NSScrollView, let table = scroll.documentView as? NSTableView {
-                    let rect = scroll.convert(scroll.bounds, to: nil)
-                    if abs(rect.midX - anchorRect.midX) < 40 && abs(rect.width - anchorRect.width) < 40 {
+                    let raw = scroll.convert(scroll.bounds, to: nil)
+                    let insets = scroll.contentView.contentInsets
+                    let visibleWidth = max(0, raw.width - insets.left - insets.right)
+                    let visibleRect = NSRect(x: raw.minX + insets.left, y: raw.minY, width: visibleWidth, height: raw.height)
+                    if visibleRect.contains(anchorCenter)
+                        && abs(visibleRect.width - anchorRect.width) < 40
+                    {
                         return (table, scroll)
                     }
                 }
