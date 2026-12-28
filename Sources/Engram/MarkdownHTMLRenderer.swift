@@ -491,6 +491,37 @@ enum MarkdownHTMLRenderer {
                 continue
             }
 
+            // Display math block: \[...\] (single-line or multi-line)
+            if trimmed.hasPrefix("\\[") {
+                if trimmed.count >= 4, trimmed.hasSuffix("\\]") {
+                    let inner = String(trimmed.dropFirst(2).dropLast(2))
+                    let tex = normalizeTex(inner)
+                    html.append("<div class=\"engram-math-display\" data-tex=\"\(escapeHTML(tex))\">$$\(escapeHTML(tex))$$</div>")
+                    i += 1
+                    continue
+                }
+                var mathLines: [String] = [String(trimmed.dropFirst(2))]
+                var foundClose = false
+                var j = i + 1
+                while j < lines.count {
+                    let mt = lines[j].trimmingCharacters(in: .whitespaces)
+                    if let endRange = mt.range(of: "\\]") {
+                        mathLines.append(String(mt[..<endRange.lowerBound]))
+                        j += 1
+                        foundClose = true
+                        break
+                    }
+                    mathLines.append(lines[j])
+                    j += 1
+                }
+                if foundClose {
+                    i = j
+                    let tex = normalizeTex(mathLines.joined(separator: "\n"))
+                    html.append("<div class=\"engram-math-display\" data-tex=\"\(escapeHTML(tex))\">$$\(escapeHTML(tex))$$</div>")
+                    continue
+                }
+            }
+
             // ATX Heading
             if let (level, text) = parseHeading(trimmed) {
                 html.append("<h\(level)>\(renderInline(text, articleID: articleID, allowRelativeAssets: allowRelativeAssets))</h\(level)>")
@@ -811,6 +842,31 @@ enum MarkdownHTMLRenderer {
         let end = input.endIndex
 
         while i < end {
+            // Inline math: \(...\)
+            if input[i] == "\\" {
+                let next = input.index(after: i)
+                if next < end, input[next] == "(" {
+                    let contentStart = input.index(after: next)
+                    if let closeRange = input[contentStart...].range(of: "\\)") {
+                        let escapedInner = String(input[contentStart..<closeRange.lowerBound])
+                        let rawInner = escapedInner
+                            .replacingOccurrences(of: "&lt;", with: "<")
+                            .replacingOccurrences(of: "&gt;", with: ">")
+                            .replacingOccurrences(of: "&amp;", with: "&")
+                            .replacingOccurrences(of: "&quot;", with: "\"")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !rawInner.isEmpty {
+                            let normalized = normalizeTex(rawInner)
+                            let attr = escapeHTML(normalized)
+                            let token = "\u{0000}MATH\(placeholders.count)\u{0000}"
+                            placeholders.append("<span class=\"engram-math-inline\" data-tex=\"\(attr)\">$\(attr)$</span>")
+                            output.append(token)
+                            i = closeRange.upperBound
+                            continue
+                        }
+                    }
+                }
+            }
             if input[i] == "$" {
                 let contentStart = input.index(after: i)
                 guard contentStart < end, !input[contentStart].isWhitespace, input[contentStart] != "$" else {
