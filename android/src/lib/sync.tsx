@@ -1,0 +1,266 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import storage from '@/lib/storage';
+
+export interface Feed {
+  url: string;
+  title: string;
+  siteURL?: string;
+  failures?: number;
+}
+
+export interface FeedArticle {
+  id: string;
+  feed: string;
+  title: string;
+  link: string;
+  date: string;
+  read: boolean;
+  image?: string;
+  excerpt?: string;
+}
+
+export interface PairingConfig {
+  serverURL: string;
+  token: string;
+}
+
+interface CachedSnapshot {
+  feeds: Feed[];
+  articles: FeedArticle[];
+  syncedAt: string;
+}
+
+interface SyncContextValue {
+  config: PairingConfig | null;
+  feeds: Feed[];
+  articles: FeedArticle[];
+  pendingReadCount: number;
+  syncedAt: string | null;
+  isSyncing: boolean;
+  lastError: string | null;
+  saveConfig: (next: PairingConfig) => void;
+  clearConfig: () => void;
+  syncNow: (overrideConfig?: PairingConfig) => Promise<boolean>;
+  pingServer: (candidate: PairingConfig) => Promise<boolean>;
+  markRead: (article: FeedArticle) => void;
+  articleKey: (article: FeedArticle) => string;
+}
+
+const CONFIG_KEY = 'syncConfig';
+const CACHE_KEY = 'feedsCache';
+const PENDING_KEY = 'pendingReadKeys';
+
+export function articleKey(article: Pick<FeedArticle, 'feed' | 'id'>): string {
+  return `${article.feed}\n${article.id}`;
+}
+
+export function normalizeServerURL(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export function parsePairingURL(raw: string): PairingConfig | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'engram-sync:' || parsed.host !== 'pair') return null;
+    const serverURL = parsed.searchParams.get('url');
+    const token = parsed.searchParams.get('token');
+    if (!serverURL || !token) return null;
+    const httpURL = new URL(serverURL);
+    if (httpURL.protocol !== 'http:' && httpURL.protocol !== 'https:') return null;
+    return { serverURL: normalizeServerURL(serverURL), token: token.trim() };
+  } catch {
+    return null;
+  }
+}
+
+function readJSON<T>(key: string): T | null {
+  try {
+    const raw = storage.getItemSync(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeJSON(key: string, value: unknown): void {
+  try {
+    storage.setItemSync(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage write errors on quota/web restrictions.
+  }
+}
+
+const SyncContext = createContext<SyncContextValue | null>(null);
+
+export function SyncProvider({ children }: { children: React.ReactNode }) {
+  const [config, setConfig] = useState<PairingConfig | null>(() => readJSON<PairingConfig>(CONFIG_KEY));
+  const [snapshot, setSnapshot] = useState<CachedSnapshot>(() =>
+    readJSON<CachedSnapshot>(CACHE_KEY) ?? { feeds: [], articles: [], syncedAt: '' }
+  );
+  const [pendingKeys, setPendingKeys] = useState<string[]>(() => readJSON<string[]>(PENDING_KEY) ?? []);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastError, setLastError] = useState<string | null>(null);
+
+  const pendingRef = useRef<string[]>(pendingKeys);
+  pendingRef.current = pendingKeys;
+
+  const configRef = useRef<PairingConfig | null>(config);
+  configRef.current = config;
+
+  const flushPendingReads = useCallback(async (target: PairingConfig): Promise<void> => {
+    const keys = pendingRef.current;
+    if (keys.length === 0) return;
+
+    const resp = await fetch(`${target.serverURL}/api/reads`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${target.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ keys }),
+    });
+    if (!resp.ok) {
+      throw new Error(`POST /api/reads failed (HTTP ${resp.status})`);
+    }
+    const sentSet = new Set(keys);
+    const remaining = pendingRef.current.filter((k) => !sentSet.has(k));
+    pendingRef.current = remaining;
+    setPendingKeys(remaining);
+    writeJSON(PENDING_KEY, remaining);
+  }, []);
+
+  const pingServer = useCallback(async (candidate: PairingConfig): Promise<boolean> => {
+    try {
+      const resp = await fetch(`${normalizeServerURL(candidate.serverURL)}/api/ping`, {
+        headers: { Authorization: `Bearer ${candidate.token}` },
+      });
+      return resp.ok;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const syncNow = useCallback(
+    async (overrideConfig?: PairingConfig): Promise<boolean> => {
+      const target = overrideConfig ?? configRef.current;
+      if (!target || !target.serverURL || !target.token) {
+        setLastError('サーバーが未設定です');
+        return false;
+      }
+      setIsSyncing(true);
+      setLastError(null);
+      try {
+        await flushPendingReads(target);
+        const resp = await fetch(`${target.serverURL}/api/feeds`, {
+          headers: { Authorization: `Bearer ${target.token}` },
+        });
+        if (!resp.ok) {
+          throw new Error(`GET /api/feeds failed (HTTP ${resp.status})`);
+        }
+        const data = (await resp.json()) as { feeds: Feed[]; articles: FeedArticle[] };
+        const pendingSet = new Set(pendingRef.current);
+        const mergedArticles = data.articles.map((a) =>
+          pendingSet.has(articleKey(a)) ? { ...a, read: true } : a
+        );
+        const nextSnapshot: CachedSnapshot = {
+          feeds: data.feeds,
+          articles: mergedArticles,
+          syncedAt: new Date().toISOString(),
+        };
+        setSnapshot(nextSnapshot);
+        writeJSON(CACHE_KEY, nextSnapshot);
+        return true;
+      } catch (error) {
+        setLastError(error instanceof Error ? error.message : String(error));
+        return false;
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [flushPendingReads]
+  );
+
+  const saveConfig = useCallback((next: PairingConfig) => {
+    const clean = {
+      serverURL: normalizeServerURL(next.serverURL),
+      token: next.token.trim(),
+    };
+    setConfig(clean);
+    configRef.current = clean;
+    writeJSON(CONFIG_KEY, clean);
+  }, []);
+
+  const clearConfig = useCallback(() => {
+    setConfig(null);
+    configRef.current = null;
+    storage.setItemSync(CONFIG_KEY, '');
+  }, []);
+
+  const markRead = useCallback(
+    (article: FeedArticle) => {
+      const key = articleKey(article);
+      if (!article.read) {
+        setSnapshot((prev) => {
+          const next = {
+            ...prev,
+            articles: prev.articles.map((a) => (articleKey(a) === key ? { ...a, read: true } : a)),
+          };
+          writeJSON(CACHE_KEY, next);
+          return next;
+        });
+        if (!pendingRef.current.includes(key)) {
+          const nextPending = [...pendingRef.current, key];
+          pendingRef.current = nextPending;
+          setPendingKeys(nextPending);
+          writeJSON(PENDING_KEY, nextPending);
+        }
+      }
+      if (configRef.current) {
+        void flushPendingReads(configRef.current).catch(() => {
+          // Keep queued keys until next foreground/manual sync.
+        });
+      }
+    },
+    [flushPendingReads]
+  );
+
+  useEffect(() => {
+    if (configRef.current) {
+      void syncNow();
+    }
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && configRef.current) {
+        void syncNow();
+      }
+    });
+    return () => sub.remove();
+  }, [syncNow]);
+
+  const value = useMemo<SyncContextValue>(
+    () => ({
+      config,
+      feeds: snapshot.feeds,
+      articles: snapshot.articles,
+      pendingReadCount: pendingKeys.length,
+      syncedAt: snapshot.syncedAt || null,
+      isSyncing,
+      lastError,
+      saveConfig,
+      clearConfig,
+      syncNow,
+      pingServer,
+      markRead,
+      articleKey,
+    }),
+    [config, snapshot, pendingKeys.length, isSyncing, lastError, saveConfig, clearConfig, syncNow, pingServer, markRead]
+  );
+
+  return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
+}
+
+export function useSync(): SyncContextValue {
+  const ctx = useContext(SyncContext);
+  if (!ctx) throw new Error('useSync must be used inside SyncProvider');
+  return ctx;
+}
