@@ -47,8 +47,11 @@ final class EngramStore: ObservableObject {
     @Published var feedUnreadOnly: Bool = UserDefaults.standard.object(forKey: "feedUnreadOnly") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(feedUnreadOnly, forKey: "feedUnreadOnly")
+            keptReadFeedKeys.removeAll()
         }
     }
+    /// Articles marked read during the current view stay visible (dimmed) until Refresh or switching feeds, matching Fount.
+    @Published private var keptReadFeedKeys: Set<String> = []
     static let defaultListTextSize: Double = 15
     static let listTextSizeRange: ClosedRange<Double> = 11...24
     /// List row title font size, matching Fount's ArticleRowMetrics.
@@ -110,7 +113,13 @@ final class EngramStore: ObservableObject {
 
     var onShowSyncPairingSheet: (() -> Void)?
     private var syncServer: LocalSyncServer?
-    @Published var sidebarSelection: SidebarSelection? = .allArticles
+    @Published var sidebarSelection: SidebarSelection? = .allArticles {
+        didSet {
+            if sidebarSelection != oldValue {
+                keptReadFeedKeys.removeAll()
+            }
+        }
+    }
     @Published var selectedArticleID: String?
     @Published var selectedFeedArticleKey: String?
     @Published private(set) var isWorking = false
@@ -767,7 +776,7 @@ final class EngramStore: ObservableObject {
 
         var list = feedArticles.filter { article in
             (scopeURL == nil || article.feed == scopeURL)
-                && (!feedUnreadOnly || !article.read || article.key == selectedFeedArticleKey)
+                && (!feedUnreadOnly || !article.read || keptReadFeedKeys.contains(article.key) || article.key == selectedFeedArticleKey)
         }
         let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         if !q.isEmpty {
@@ -871,6 +880,9 @@ final class EngramStore: ObservableObject {
 
     func unsubscribeFeed(_ feedURL: String) {
         feeds.removeAll { $0.url == feedURL }
+        for article in feedArticles where article.feed == feedURL {
+            keptReadFeedKeys.remove(article.key)
+        }
         feedArticles.removeAll { $0.feed == feedURL }
         feedErrors[feedURL] = nil
         if case .feed(let current) = sidebarSelection, current == feedURL {
@@ -883,18 +895,32 @@ final class EngramStore: ObservableObject {
     func setFeedArticleRead(_ key: String, _ read: Bool) {
         guard let i = feedArticles.firstIndex(where: { $0.key == key }), feedArticles[i].read != read else { return }
         feedArticles[i].read = read
+        if read {
+            keptReadFeedKeys.insert(key)
+        } else {
+            keptReadFeedKeys.remove(key)
+        }
         readingState.updateFeeds(feeds, articles: feedArticles)
     }
 
     func markAllFeedArticlesRead(feedURL: String?) {
-        for i in feedArticles.indices where feedURL == nil || feedArticles[i].feed == feedURL {
-            feedArticles[i].read = true
+        if let feedURL {
+            for i in feedArticles.indices where feedArticles[i].feed == feedURL {
+                feedArticles[i].read = true
+                keptReadFeedKeys.remove(feedArticles[i].key)
+            }
+        } else {
+            for i in feedArticles.indices {
+                feedArticles[i].read = true
+            }
+            keptReadFeedKeys.removeAll()
         }
         readingState.updateFeeds(feeds, articles: feedArticles)
     }
 
     func refreshFeeds() {
         guard !isRefreshingFeeds, !feeds.isEmpty else { return }
+        keptReadFeedKeys.removeAll()
         isRefreshingFeeds = true
         statusMessage = String(localized: "Updating feeds…")
         let urls = feeds.map(\.url)
