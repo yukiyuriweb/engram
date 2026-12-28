@@ -289,15 +289,15 @@ final class EngramStore: ObservableObject {
                             title: tome.title,
                             isReadLater: tome.isReadLater,
                             entryCount: tome.entries.count,
-                            articleIDs: tome.entries.compactMap(\.articleID)
+                            articleIDs: self.articles(in: tome).map(\.id)
                         )
                     }
                 }
             },
             fetchArticles: { [weak self] in
-                await MainActor.run {
-                    guard let self else { return [] }
-                    return self.articles.map { bundle in
+                let bundles = await MainActor.run { self?.articles ?? [] }
+                return await Task.detached(priority: .utility) {
+                    bundles.map { bundle in
                         LocalSyncServer.ArticleSummary(
                             id: bundle.id,
                             title: bundle.metadata.title,
@@ -306,10 +306,11 @@ final class EngramStore: ObservableObject {
                             site: bundle.metadata.site,
                             published: bundle.metadata.published,
                             saved: bundle.metadata.saved,
-                            conversion: bundle.metadata.conversion.rawValue
+                            conversion: bundle.metadata.conversion.rawValue,
+                            revision: StandaloneArticleHTML.revision(metadata: bundle.metadata, body: bundle.body)
                         )
                     }
-                }
+                }.value
             },
             fetchMarkdown: { [weak self] articleID in
                 let cachedFolder = await MainActor.run {
@@ -318,6 +319,13 @@ final class EngramStore: ObservableObject {
                 return await Task.detached(priority: .utility) {
                     guard let folder = cachedFolder ?? ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
                     return try? String(contentsOf: folder.appendingPathComponent("index.md"), encoding: .utf8)
+                }.value
+            },
+            fetchHTML: { [weak self] articleID in
+                guard let bundle = await MainActor.run(body: { self?.articles.first(where: { $0.id == articleID }) })
+                else { return nil }
+                return await Task.detached(priority: .utility) {
+                    StandaloneArticleHTML.render(article: bundle, resourcesURL: Bundle.main.resourceURL)
                 }.value
             },
             fetchAsset: { [weak self] articleID, fileName in
@@ -361,19 +369,24 @@ final class EngramStore: ObservableObject {
         tomes.first { $0.isReadLater }
     }
 
+    /// Saved articles listed in a Tome, in the Tome's order.
+    func articles(in tome: Tome) -> [SavedArticleBundle] {
+        tome.entries.compactMap { entry in
+            if let id = entry.articleID, let found = articles.first(where: { $0.id == id }) {
+                return found
+            }
+            let resolved = tome.fileURL.deletingLastPathComponent()
+                .appendingPathComponent(entry.relativePath)
+                .standardizedFileURL
+            return articles.first { $0.fileURL.standardizedFileURL == resolved }
+        }
+    }
+
     /// Articles visible in the middle column for the current sidebar selection and search query.
     var visibleArticles: [SavedArticleBundle] {
         let base: [SavedArticleBundle]
         if let tome = selectedTome {
-            base = tome.entries.compactMap { entry in
-                if let id = entry.articleID, let found = articles.first(where: { $0.id == id }) {
-                    return found
-                }
-                let resolved = tome.fileURL.deletingLastPathComponent()
-                    .appendingPathComponent(entry.relativePath)
-                    .standardizedFileURL
-                return articles.first { $0.fileURL.standardizedFileURL == resolved }
-            }
+            base = articles(in: tome)
         } else {
             base = articles
         }

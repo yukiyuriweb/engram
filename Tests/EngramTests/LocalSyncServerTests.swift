@@ -13,6 +13,7 @@ final class LocalSyncServerTests: XCTestCase {
             fetchTomes: { [] },
             fetchArticles: { [] },
             fetchMarkdown: { id in id == "abcd1234" ? "# Hello" : nil },
+            fetchHTML: { id in id == "abcd1234" ? "<h1>Hello</h1>" : nil },
             fetchAsset: assetHandler
         )
     }
@@ -108,6 +109,14 @@ final class LocalSyncServerTests: XCTestCase {
         )
         XCTAssertEqual(mdResp.status, 200)
         XCTAssertEqual(String(data: mdResp.body, encoding: .utf8), "# Hello")
+
+        let htmlResp = await LocalSyncServer.route(
+            method: "GET", path: "/api/articles/abcd1234/html", headers: headers, body: Data(),
+            expectedToken: "secret-token", provider: provider
+        )
+        XCTAssertEqual(htmlResp.status, 200)
+        XCTAssertEqual(htmlResp.contentType, "text/html; charset=utf-8")
+        XCTAssertEqual(String(data: htmlResp.body, encoding: .utf8), "<h1>Hello</h1>")
 
         let badJSON = await LocalSyncServer.route(
             method: "POST", path: "/api/reads", headers: headers, body: Data("not-json".utf8),

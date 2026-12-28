@@ -9,6 +9,15 @@ enum MarkdownHTMLRenderer {
     static let mermaidScheme = "engram-mermaid"
     static let hljsScheme = "engram-hljs"
 
+    static let contentSecurityPolicy = "default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme): \(hljsScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): \(mermaidScheme): \(hljsScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';"
+    /// Policy for `StandaloneArticleHTML`, where bundled libraries and images are data URIs.
+    static let standaloneContentSecurityPolicy = "default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src data:; script-src 'unsafe-inline' data: https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';"
+    static let libraryStylesheetLinks = """
+        <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
+        <link rel="stylesheet" href="\(hljsScheme)://bundle/github.min.css" media="(prefers-color-scheme: light)">
+        <link rel="stylesheet" href="\(hljsScheme)://bundle/github-dark.min.css" media="(prefers-color-scheme: dark)">
+        """
+
     private static let youtubeRegex = try! NSRegularExpression(
         pattern: #"^https?://(?:(?:www\.)?youtube\.com/watch\?[^\s]*v=([A-Za-z0-9_-]{6,})|youtu\.be/([A-Za-z0-9_-]{6,}))(?:[^\s]*)$"#,
         options: [.caseInsensitive]
@@ -47,11 +56,9 @@ enum MarkdownHTMLRenderer {
         <meta charset="utf-8">
         <meta name="color-scheme" content="light dark">
         <meta name="referrer" content="strict-origin-when-cross-origin">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src \(assetScheme): https: http: data:; style-src 'unsafe-inline' \(katexScheme): \(hljsScheme):; font-src \(katexScheme):; script-src 'unsafe-inline' \(katexScheme): \(mermaidScheme): \(hljsScheme): https://platform.twitter.com; frame-src https://www.youtube-nocookie.com https://platform.twitter.com; connect-src 'none';">
+        <meta http-equiv="Content-Security-Policy" content="\(contentSecurityPolicy)">
         <title>\(titleHTML)</title>
-        <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
-        <link rel="stylesheet" href="\(hljsScheme)://bundle/github.min.css" media="(prefers-color-scheme: light)">
-        <link rel="stylesheet" href="\(hljsScheme)://bundle/github-dark.min.css" media="(prefers-color-scheme: dark)">
+        \(libraryStylesheetLinks)
         <style>
         :root {
           --font-size: \(clampedFont)px;

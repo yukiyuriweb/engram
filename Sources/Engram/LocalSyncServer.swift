@@ -35,6 +35,7 @@ final class LocalSyncServer: @unchecked Sendable {
         var fetchTomes: @Sendable () async -> [TomeSummary]
         var fetchArticles: @Sendable () async -> [ArticleSummary]
         var fetchMarkdown: @Sendable (String) async -> String?
+        var fetchHTML: @Sendable (String) async -> String?
         var fetchAsset: @Sendable (String, String) async -> (Data, String)?
     }
 
@@ -90,6 +91,8 @@ final class LocalSyncServer: @unchecked Sendable {
         var published: String?
         var saved: Date
         var conversion: String
+        /// Changes whenever `/api/articles/<id>/html` would return different content.
+        var revision: String
     }
 
     struct ReadsRequest: Codable, Sendable {
@@ -343,6 +346,15 @@ final class LocalSyncServer: @unchecked Sendable {
                 return .error(404, "Not Found", message: "Article not found")
             }
             return HTTPResponse(status: 200, statusText: "OK", contentType: "text/markdown; charset=utf-8", body: Data(md.utf8))
+        }
+
+        // /api/articles/<id>/html
+        if method == "GET", components.count == 4, components[0] == "api", components[1] == "articles", components[3] == "html" {
+            let articleID = components[2]
+            guard isSafeSegment(articleID), let html = await provider.fetchHTML(articleID) else {
+                return .error(404, "Not Found", message: "Article not found")
+            }
+            return HTTPResponse(status: 200, statusText: "OK", contentType: "text/html; charset=utf-8", body: Data(html.utf8))
         }
 
         // /api/articles/<id>/assets/<file>

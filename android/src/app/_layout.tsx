@@ -10,8 +10,10 @@ export default function RootLayout() {
     <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
       <SyncProvider>
         <UpdatePrompt />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(tabs)" />
+        <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+          <Stack.Screen name="tome/[id]" />
+          <Stack.Screen name="article/[id]" />
         </Stack>
         <StatusBar style="auto" />
       </SyncProvider>

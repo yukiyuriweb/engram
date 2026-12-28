@@ -16,10 +16,17 @@ export default function TabLayout() {
         }}
       />
       <Tabs.Screen
-        name="feeds"
+        name="read-later"
         options={{
-          title: 'フィード',
-          tabBarIcon: ({ color, size }) => <Ionicons name="list-outline" color={typeof color === 'string' ? color : undefined} size={size} />,
+          title: 'あとで',
+          tabBarIcon: ({ color, size }) => <Ionicons name="bookmark-outline" color={typeof color === 'string' ? color : undefined} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="tomes"
+        options={{
+          title: 'Tome',
+          tabBarIcon: ({ color, size }) => <Ionicons name="library-outline" color={typeof color === 'string' ? color : undefined} size={size} />,
         }}
       />
       <Tabs.Screen
