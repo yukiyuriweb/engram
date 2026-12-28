@@ -372,6 +372,14 @@ private struct EngramCommands: Commands {
         CommandGroup(after: .toolbar) {
             Divider()
 
+            Picker(String(localized: "Sort Articles"), selection: $store.articlesOldestFirst) {
+                Text(String(localized: "Newest First")).tag(false)
+                Text(String(localized: "Oldest First")).tag(true)
+            }
+            .pickerStyle(.inline)
+
+            Divider()
+
             if isFeedScope {
                 Button(ArticleOnly.isEnabled ? String(localized: "Show Full Page") : String(localized: "Article Only")) {
                     store.onToggleArticleOnly?()

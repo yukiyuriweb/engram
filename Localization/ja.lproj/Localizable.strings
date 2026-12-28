@@ -172,3 +172,6 @@
 "Mark as Finished (M)" = "読み終えたにする（M）";
 "Try a different search term." = "別の検索語で試してください。";
 "Couldn’t access the selected OPML file." = "選択した OPML ファイルにアクセスできませんでした。";
+"Sort Articles" = "記事の並び順";
+"Newest First" = "新しい順";
+"Oldest First" = "古い順";

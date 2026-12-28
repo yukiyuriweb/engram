@@ -40,6 +40,12 @@ final class EngramStore: ObservableObject {
     @Published private(set) var feedErrors: [String: String] = [:]
     @Published private(set) var isRefreshingFeeds = false
     @Published var feedUnreadOnly = false
+    /// Feed articles are kept newest-first internally; default to displaying oldest-first to match Fount.
+    @Published var articlesOldestFirst: Bool = UserDefaults.standard.object(forKey: "articlesOldestFirst") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(articlesOldestFirst, forKey: "articlesOldestFirst")
+        }
+    }
     @Published var sidebarSelection: SidebarSelection? = .allArticles
     @Published var selectedArticleID: String?
     @Published var selectedFeedArticleKey: String?
@@ -530,6 +536,9 @@ final class EngramStore: ObservableObject {
                 $0.title.localizedCaseInsensitiveContains(q)
                     || ($0.excerpt ?? "").localizedCaseInsensitiveContains(q)
             }
+        }
+        if articlesOldestFirst {
+            list.reverse()
         }
         return list
     }
