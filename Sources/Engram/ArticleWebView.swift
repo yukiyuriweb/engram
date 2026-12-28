@@ -2,10 +2,13 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// Serves only the active article's `./assets/` directory via `engram-asset://article/<name>`,
+/// Serves only the active article's `./assets/` directory via `engram-asset://<articleID>/<name>`,
 /// preventing rendered HTML from reading any other file in the Vault or filesystem.
 final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
+    private static let allowedExtensions: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "svg", "avif"]
+
     var assetsDirectory: URL?
+    var expectedArticleID: String?
 
     func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
         guard let url = urlSchemeTask.request.url,
@@ -15,8 +18,14 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
+        if let expectedArticleID, url.host != expectedArticleID {
+            urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
+            return
+        }
+
         let name = url.lastPathComponent
-        guard !name.isEmpty, !name.contains(".."), !name.contains("/") else {
+        let ext = url.pathExtension.lowercased()
+        guard !name.isEmpty, !name.contains(".."), !name.contains("/"), Self.allowedExtensions.contains(ext) else {
             urlSchemeTask.didFailWithError(URLError(.noPermissionsToReadFile))
             return
         }
@@ -32,8 +41,8 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
             return
         }
 
-        let mime = Self.mimeType(for: fileURL.pathExtension.lowercased())
-        let response = HTTPURLResponse(
+        let mime = Self.mimeType(for: ext)
+        guard let response = HTTPURLResponse(
             url: url,
             statusCode: 200,
             httpVersion: "HTTP/1.1",
@@ -42,7 +51,10 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
                 "Content-Length": "\(data.count)",
                 "Cache-Control": "no-store",
             ]
-        )!
+        ) else {
+            urlSchemeTask.didFailWithError(URLError(.cannotDecodeRawData))
+            return
+        }
         urlSchemeTask.didReceive(response)
         urlSchemeTask.didReceive(data)
         urlSchemeTask.didFinish()
@@ -63,7 +75,7 @@ final class ArticleAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 }
 
-/// Serves bundled read-only library assets (KaTeX, Mermaid) from `Contents/Resources/<folder>/`.
+/// Serves bundled read-only library assets (KaTeX, Mermaid, highlight.js) from `Contents/Resources/<folder>/`.
 final class BundledResourceSchemeHandler: NSObject, WKURLSchemeHandler {
     private let baseURL: URL?
 
@@ -139,6 +151,7 @@ struct ArticleWebView: NSViewRepresentable {
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.onScrollChange = onScrollChange
         context.coordinator.schemeHandler?.assetsDirectory = article.assetsURL
+        context.coordinator.schemeHandler?.expectedArticleID = article.id
 
         if context.coordinator.loadedArticleID != article.id || context.coordinator.loadedBody != article.body {
             context.coordinator.loadedArticleID = article.id

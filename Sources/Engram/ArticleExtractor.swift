@@ -613,7 +613,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
 
     private nonisolated static func isYouTubeURL(_ urlString: String) -> Bool {
         guard let host = URL(string: urlString)?.host?.lowercased() else { return false }
-        return host.contains("youtube.com") || host == "youtu.be"
+        return host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be"
     }
 
     private nonisolated static func fetchYouTubeOEmbed(urlString: String, session: URLSession) async -> FetchedCardMeta? {
@@ -759,7 +759,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
                   !data.isEmpty, data.count <= 25 * 1024 * 1024
             else { return nil }
             let mime = http.mimeType?.lowercased() ?? ""
-            guard !mime.hasPrefix("text/html") else { return nil }
+            guard mime.isEmpty || mime.hasPrefix("image/") || mime == "application/octet-stream" else { return nil }
             guard let ext = detectImageExtension(data: data, mimeType: mime, url: url) else { return nil }
             return (data, ext)
         } catch {

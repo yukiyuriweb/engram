@@ -27,6 +27,7 @@ struct BatchImportProgress: Sendable {
     var currentURL: String = ""
     var isRunning: Bool = true
     var isPaused: Bool = false
+    var isPausable: Bool = true
 }
 
 /// App state for Engram: manages immutable article bundles, Tome files, and separate reading state.
@@ -63,6 +64,7 @@ final class EngramStore: ObservableObject {
     var onShowAddToTome: (() -> Void)?
     var onSaveCurrentFeedArticleToReadLater: (() -> Void)?
     var onToggleArticleOnly: (() -> Void)?
+    var isEditingTextInWebView: (() -> Bool)?
 
     private let extractor = ArticleExtractor()
     private var tomesWatcher: DirectoryWatcher?
@@ -235,7 +237,8 @@ final class EngramStore: ObservableObject {
 
     func saveURL(_ rawURL: String, addToTome: Tome? = nil) {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !isWorking else { return }
+        let root = rootURL
         isWorking = true
         statusMessage = String(localized: "Saving article…")
 
@@ -248,7 +251,7 @@ final class EngramStore: ObservableObject {
                         metadata: result.metadata,
                         body: result.body,
                         assets: result.assets,
-                        root: self.rootURL
+                        root: root
                     )
                 }.value
                 upsert(bundle)
@@ -261,21 +264,32 @@ final class EngramStore: ObservableObject {
                     : String(localized: "Saved with missing structures.")
             } catch {
                 let (failedMeta, emptyBody) = ArticleExtractor.makeFailedRecord(url: trimmed, error: error)
-                if let bundle = try? await Task.detached(priority: .utility, operation: {
-                    try ArticleBundleStore.save(metadata: failedMeta, body: emptyBody, root: self.rootURL)
+                // Do not overwrite an already-saved valid bundle when a re-save fails.
+                let existingBundle = articles.first { $0.id == failedMeta.id }
+                if let existingBundle {
+                    if let targetTome = addToTome {
+                        add(article: existingBundle, to: targetTome)
+                    }
+                    selectedArticleID = existingBundle.id
+                    statusMessage = String(localized: "Re-fetch failed; existing file was kept.")
+                } else if let bundle = try? await Task.detached(priority: .utility, operation: {
+                    try ArticleBundleStore.save(metadata: failedMeta, body: emptyBody, root: root)
                 }).value {
                     upsert(bundle)
                     if let targetTome = addToTome {
                         add(article: bundle, to: targetTome)
                     }
                     selectedArticleID = bundle.id
+                    statusMessage = String(localized: "Saved URL only (conversion failed).")
+                } else {
+                    statusMessage = String(localized: "Saved URL only (conversion failed).")
                 }
-                statusMessage = String(localized: "Saved URL only (conversion failed).")
             }
         }
     }
 
     func refetch(_ existing: SavedArticleBundle) {
+        guard !isWorking else { return }
         isWorking = true
         statusMessage = String(localized: "Re-fetching article…")
 
@@ -361,6 +375,7 @@ final class EngramStore: ObservableObject {
     func add(article: SavedArticleBundle, to tome: Tome, registerUndo: Bool = true) {
         markLocalTomeWrite()
         guard let updated = try? TomeStore.append(article: article, to: tome) else { return }
+        let didAdd = updated.entries.count > tome.entries.count
         replaceTome(updated)
         readingState.markTomeUsed(tome.id)
 
@@ -374,13 +389,22 @@ final class EngramStore: ObservableObject {
             removedFromReadLater = updatedRL
         }
 
-        if registerUndo, let undoManager {
+        if registerUndo, (didAdd || removedFromReadLater != nil), let undoManager {
             let hadReadLater = removedFromReadLater != nil
+            let tomeID = updated.id
             undoManager.registerUndo(withTarget: self) { target in
-                target.remove(articleID: article.id, from: updated, registerUndo: false)
+                if didAdd, let currentTome = target.tomes.first(where: { $0.id == tomeID }) {
+                    target.remove(articleID: article.id, from: currentTome, registerUndo: false)
+                }
                 if hadReadLater, let rl = target.readLaterTome {
                     target.add(article: article, to: rl, registerUndo: false)
                 }
+                target.undoManager?.registerUndo(withTarget: target) { redoTarget in
+                    if let currentTome = redoTarget.tomes.first(where: { $0.id == tomeID }) {
+                        redoTarget.add(article: article, to: currentTome, registerUndo: true)
+                    }
+                }
+                target.undoManager?.setActionName(String(localized: "Add to Tome"))
             }
             undoManager.setActionName(String(localized: "Add to Tome"))
         }
@@ -390,10 +414,14 @@ final class EngramStore: ObservableObject {
     func remove(articleID: String, from tome: Tome, registerUndo: Bool = true) {
         markLocalTomeWrite()
         guard let updated = try? TomeStore.remove(articleID: articleID, from: tome) else { return }
+        let didRemove = updated.entries.count < tome.entries.count
         replaceTome(updated)
-        if registerUndo, let undoManager, let bundle = articles.first(where: { $0.id == articleID }) {
+        if registerUndo, didRemove, let undoManager, let bundle = articles.first(where: { $0.id == articleID }) {
+            let tomeID = updated.id
             undoManager.registerUndo(withTarget: self) { target in
-                target.add(article: bundle, to: updated, registerUndo: false)
+                if let currentTome = target.tomes.first(where: { $0.id == tomeID }) {
+                    target.add(article: bundle, to: currentTome, registerUndo: true)
+                }
             }
             undoManager.setActionName(String(localized: "Remove from Tome"))
         }
@@ -423,7 +451,8 @@ final class EngramStore: ObservableObject {
             targetTitle: String(localized: "Re-fetch partial/failed"),
             total: targets.count,
             isRunning: true,
-            isPaused: false
+            isPaused: false,
+            isPausable: false
         )
         importTask = Task { [weak self] in
             guard let self else { return }
@@ -513,7 +542,9 @@ final class EngramStore: ObservableObject {
     func subscribeFeed(_ rawInput: String) {
         let input = rawInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty,
-              let url = URL(string: input.contains("://") ? input : "https://" + input)
+              let url = URL(string: input.contains("://") ? input : "https://" + input),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https"
         else {
             statusMessage = String(localized: "Invalid feed URL.")
             return
@@ -657,8 +688,9 @@ final class EngramStore: ObservableObject {
     /// Saves an RSS feed article as a durable Markdown bundle (reusing the loaded web view when available),
     /// adds it to `targetTome`, marks it read, and advances to the next feed article.
     func saveFeedArticle(_ article: FeedArticle, to targetTome: Tome?, liveWebView: WKWebView? = nil) {
+        guard !isWorking else { return }
+        let root = rootURL
         setFeedArticleRead(article.key, true)
-        selectAdjacentFeedArticle(delta: 1)
         isWorking = true
         statusMessage = String(localized: "Saving article…")
 
@@ -666,12 +698,16 @@ final class EngramStore: ObservableObject {
             defer { isWorking = false }
             do {
                 let result = try await extractor.fetchAndConvert(url: article.link, liveWebView: liveWebView)
+                // Advance only after extraction has had a chance to read from `liveWebView`.
+                if selectedFeedArticleKey == article.key {
+                    selectAdjacentFeedArticle(delta: 1)
+                }
                 let bundle = try await Task.detached(priority: .utility) {
                     try ArticleBundleStore.save(
                         metadata: result.metadata,
                         body: result.body,
                         assets: result.assets,
-                        root: self.rootURL
+                        root: root
                     )
                 }.value
                 upsert(bundle)
@@ -682,16 +718,27 @@ final class EngramStore: ObservableObject {
                     ? String(localized: "Saved cleanly.")
                     : String(localized: "Saved with missing structures.")
             } catch {
+                if selectedFeedArticleKey == article.key {
+                    selectAdjacentFeedArticle(delta: 1)
+                }
                 let (failedMeta, emptyBody) = ArticleExtractor.makeFailedRecord(url: article.link, error: error)
-                if let bundle = try? await Task.detached(priority: .utility, operation: {
-                    try ArticleBundleStore.save(metadata: failedMeta, body: emptyBody, root: self.rootURL)
+                let existingBundle = articles.first { $0.id == failedMeta.id }
+                if let existingBundle {
+                    if let targetTome {
+                        add(article: existingBundle, to: targetTome)
+                    }
+                    statusMessage = String(localized: "Re-fetch failed; existing file was kept.")
+                } else if let bundle = try? await Task.detached(priority: .utility, operation: {
+                    try ArticleBundleStore.save(metadata: failedMeta, body: emptyBody, root: root)
                 }).value {
                     upsert(bundle)
                     if let targetTome {
                         add(article: bundle, to: targetTome)
                     }
+                    statusMessage = String(localized: "Saved URL only (conversion failed).")
+                } else {
+                    statusMessage = String(localized: "Saved URL only (conversion failed).")
                 }
-                statusMessage = String(localized: "Saved URL only (conversion failed).")
             }
         }
     }
