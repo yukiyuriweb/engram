@@ -256,6 +256,11 @@ private struct EngramCommands: Commands {
                 store.onShowOPMLImporter?()
             }
 
+            Button(String(localized: "Export OPML…")) {
+                store.exportOPML()
+            }
+            .disabled(store.feeds.isEmpty)
+
             Button(String(localized: "Add Multiple URLs…")) {
                 store.onShowBatchImportSheet?()
             }
@@ -343,16 +348,34 @@ private struct EngramCommands: Commands {
                 .disabled(!hasSelection)
             }
 
+            Button(String(localized: "Mark All as Read")) {
+                if case .feed(let url) = store.sidebarSelection {
+                    store.markAllFeedArticlesRead(feedURL: url)
+                } else {
+                    store.markAllFeedArticlesRead(feedURL: nil)
+                }
+            }
+            .keyboardShortcut("k", modifiers: .command)
+            .disabled(!isFeedScope || store.visibleFeedArticles.isEmpty)
+
             Divider()
 
-            if !isFeedScope {
-                Button(String(localized: "Re-fetch")) {
-                    if let article = store.selectedArticle {
-                        store.refetch(article)
-                    }
+            Button(String(localized: "Copy Link")) {
+                let urlString = isFeedScope ? store.selectedFeedArticle?.link : store.selectedArticle?.metadata.url
+                if let urlString, !urlString.isEmpty {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(urlString, forType: .string)
                 }
-                .disabled(store.selectedArticle == nil || store.isWorking)
             }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+            .disabled(!hasSelection)
+
+            Button(String(localized: "Re-fetch")) {
+                if let article = store.selectedArticle {
+                    store.refetch(article)
+                }
+            }
+            .disabled(isFeedScope || store.selectedArticle == nil || store.isWorking)
 
             Button(isFeedScope ? String(localized: "Open in Browser") : String(localized: "Open Original Page")) {
                 if isFeedScope {
@@ -403,6 +426,38 @@ private struct EngramCommands: Commands {
 
             Divider()
 
+            Button(String(localized: "Zoom In")) {
+                if isFeedScope {
+                    store.zoomInFeed()
+                } else {
+                    store.adjustFontSize(by: 1)
+                }
+            }
+            .keyboardShortcut("+", modifiers: .command)
+            .disabled(!hasSelection)
+
+            Button(String(localized: "Zoom Out")) {
+                if isFeedScope {
+                    store.zoomOutFeed()
+                } else {
+                    store.adjustFontSize(by: -1)
+                }
+            }
+            .keyboardShortcut("-", modifiers: .command)
+            .disabled(!hasSelection)
+
+            Button(String(localized: "Actual Size")) {
+                if isFeedScope {
+                    store.resetFeedZoom()
+                } else {
+                    store.resetFontSize()
+                }
+            }
+            .keyboardShortcut("0", modifiers: .command)
+            .disabled(!hasSelection)
+
+            Divider()
+
             Button(String(localized: "Bigger List Text")) {
                 store.adjustListTextSize(by: 1)
             }
@@ -423,60 +478,24 @@ private struct EngramCommands: Commands {
 
             Divider()
 
+            Toggle(
+                String(localized: "Article Only"),
+                isOn: Binding(
+                    get: { store.articleOnlyEnabled },
+                    set: { newValue in
+                        if newValue != store.articleOnlyEnabled {
+                            store.onToggleArticleOnly?()
+                        }
+                    }
+                )
+            )
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(!isFeedScope || store.selectedFeedArticle == nil)
+
             Toggle(String(localized: "Block Ads"), isOn: $store.blockAds)
 
-            Divider()
-
-            if isFeedScope {
-                Button(String(localized: "Zoom In")) {
-                    store.zoomInFeed()
-                }
-                .keyboardShortcut("+", modifiers: .command)
-                .disabled(store.selectedFeedArticle == nil)
-
-                Button(String(localized: "Zoom Out")) {
-                    store.zoomOutFeed()
-                }
-                .keyboardShortcut("-", modifiers: .command)
-                .disabled(store.selectedFeedArticle == nil)
-
-                Button(String(localized: "Actual Size")) {
-                    store.resetFeedZoom()
-                }
-                .keyboardShortcut("0", modifiers: .command)
-                .disabled(store.selectedFeedArticle == nil)
-
-                Divider()
-
-                Button(ArticleOnly.isEnabled ? String(localized: "Show Full Page") : String(localized: "Article Only")) {
-                    store.onToggleArticleOnly?()
-                }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(store.selectedFeedArticle == nil)
-            } else {
-                Button(String(localized: "Bigger Text")) {
-                    store.adjustFontSize(by: 1)
-                }
-                .keyboardShortcut("+", modifiers: .command)
-                .disabled(store.selectedArticle == nil)
-
-                Button(String(localized: "Smaller Text")) {
-                    store.adjustFontSize(by: -1)
-                }
-                .keyboardShortcut("-", modifiers: .command)
-                .disabled(store.selectedArticle == nil)
-
-                Button(String(localized: "Actual Size")) {
-                    store.resetFontSize()
-                }
-                .keyboardShortcut("0", modifiers: .command)
-                .disabled(store.selectedArticle == nil)
-
-                Button(store.showRawMarkdown ? String(localized: "Reader View") : String(localized: "Markdown Source")) {
-                    store.showRawMarkdown.toggle()
-                }
-                .disabled(store.selectedArticle == nil)
-            }
+            Toggle(String(localized: "Markdown Source"), isOn: $store.showRawMarkdown)
+                .disabled(isFeedScope || store.selectedArticle == nil)
         }
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import WebKit
 
 enum SidebarSelection: Hashable {
@@ -89,6 +90,7 @@ final class EngramStore: ObservableObject {
             ContentBlocker.shared.isEnabled = blockAds
         }
     }
+    @Published var articleOnlyEnabled: Bool = ArticleOnly.isEnabled
     @Published var sidebarSelection: SidebarSelection? = .allArticles
     @Published var selectedArticleID: String?
     @Published var selectedFeedArticleKey: String?
@@ -679,6 +681,42 @@ final class EngramStore: ObservableObject {
         readingState.updateFeeds(feeds, articles: feedArticles)
         statusMessage = String(localized: "Imported \(added) feeds.")
         if added > 0 { refreshFeeds() }
+    }
+
+    func opmlData() -> Data {
+        func escape(_ s: String) -> String {
+            s.replacingOccurrences(of: "&", with: "&amp;")
+                .replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;")
+                .replacingOccurrences(of: "\"", with: "&quot;")
+        }
+        var xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <opml version="2.0">
+            <head><title>Engram</title></head>
+            <body>
+
+            """
+        for feed in feeds {
+            let title = escape(feed.title)
+            let site = feed.siteURL.map { " htmlUrl=\"\(escape($0))\"" } ?? ""
+            xml += "<outline type=\"rss\" text=\"\(title)\" title=\"\(title)\" xmlUrl=\"\(escape(feed.url))\"\(site)/>\n"
+        }
+        xml += "</body>\n</opml>\n"
+        return Data(xml.utf8)
+    }
+
+    func exportOPML() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
+        panel.nameFieldStringValue = "Engram.opml"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try opmlData().write(to: url, options: .atomic)
+            statusMessage = String(localized: "Exported \(feeds.count) feeds.")
+        } catch {
+            statusMessage = error.localizedDescription
+        }
     }
 
     func unsubscribeFeed(_ feedURL: String) {

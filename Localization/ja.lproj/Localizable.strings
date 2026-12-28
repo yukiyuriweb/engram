@@ -189,3 +189,6 @@
 "Ascending" = "昇順";
 "Descending" = "降順";
 "Block Ads" = "広告をブロック";
+"Copy Link" = "リンクをコピー";
+"Export OPML…" = "OPML を書き出す…";
+"Exported %lld feeds." = "%lld 件のフィードを書き出しました。";

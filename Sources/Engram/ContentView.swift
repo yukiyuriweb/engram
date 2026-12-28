@@ -273,6 +273,7 @@ struct ContentView: View {
         store.onToggleArticleOnly = {
             FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
             articleOnlyEnabled = ArticleOnly.isEnabled
+            store.articleOnlyEnabled = ArticleOnly.isEnabled
         }
         store.isEditingTextInWebView = {
             feedWebHolder.isEditingText
@@ -644,6 +645,7 @@ struct ContentView: View {
                             Button {
                                 FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
                                 articleOnlyEnabled = ArticleOnly.isEnabled
+                                store.articleOnlyEnabled = ArticleOnly.isEnabled
                             } label: {
                                 Label(
                                     String(localized: "Article Only"),
