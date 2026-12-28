@@ -462,14 +462,6 @@ struct ContentView: View {
             }
         }
         .searchable(text: $store.searchQuery, prompt: String(localized: "Search feeds"))
-        .toolbar {
-            ToolbarItem(placement: .automatic) {
-                Toggle(isOn: $store.feedUnreadOnly) {
-                    Label(String(localized: "Unread Only"), systemImage: store.feedUnreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                }
-                .help(String(localized: "Show Unread Articles Only"))
-            }
-        }
         .overlay {
             if store.visibleFeedArticles.isEmpty {
                 ContentUnavailableView(
