@@ -52,9 +52,6 @@ enum MarkdownHTMLRenderer {
         <link rel="stylesheet" href="\(katexScheme)://bundle/katex.min.css">
         <link rel="stylesheet" href="\(hljsScheme)://bundle/github.min.css" media="(prefers-color-scheme: light)">
         <link rel="stylesheet" href="\(hljsScheme)://bundle/github-dark.min.css" media="(prefers-color-scheme: dark)">
-        <script src="\(katexScheme)://bundle/katex.min.js"></script>
-        <script src="\(mermaidScheme)://bundle/mermaid.min.js"></script>
-        <script src="\(hljsScheme)://bundle/highlight.min.js"></script>
         <style>
         :root {
           --font-size: \(clampedFont)px;
