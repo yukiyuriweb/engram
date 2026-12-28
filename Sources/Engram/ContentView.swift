@@ -102,7 +102,10 @@ struct ContentView: View {
                             ? String(localized: "Refresh Folder")
                             : String(localized: "Reload Saved Articles"))
                 )
-                .disabled((store.sidebarSelection?.isFeedScope == true && store.isRefreshingFeeds) || store.isScanningFolder)
+                .disabled(
+                    (store.sidebarSelection?.isFeedScope == true && store.isRefreshingFeeds)
+                        || (store.sidebarSelection?.isFolderScope == true && store.isScanningFolder)
+                )
             }
         }
         .sheet(isPresented: $showingAddURLSheet) {

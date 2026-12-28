@@ -148,8 +148,11 @@ final class EngramStore: ObservableObject {
                 keptReadFeedKeys.removeAll()
                 manuallyUnreadFeedKeys.removeAll()
                 if case .folder(let path) = sidebarSelection {
+                    folderFiles = []
+                    selectedFolderFileID = nil
                     refreshLocalFolder(path: path)
                 } else {
+                    isScanningFolder = false
                     folderFiles = []
                     selectedFolderFileID = nil
                 }
@@ -850,8 +853,11 @@ final class EngramStore: ObservableObject {
         if !localFolders.contains(path) {
             localFolders.append(path)
         }
-        sidebarSelection = .folder(path)
-        refreshLocalFolder(path: path)
+        if sidebarSelection == .folder(path) {
+            refreshLocalFolder(path: path)
+        } else {
+            sidebarSelection = .folder(path)
+        }
     }
 
     func removeLocalFolder(_ path: String) {
