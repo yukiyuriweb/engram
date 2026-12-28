@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import storage from '@/lib/storage';
+import { getSecretSync, setSecretSync } from '@/lib/secureStorage';
 
 export interface Feed {
   url: string;
@@ -48,9 +49,24 @@ interface SyncContextValue {
 }
 
 const CONFIG_KEY = 'syncConfig';
+const TOKEN_KEY = 'syncToken';
 const CACHE_KEY = 'feedsCache';
 const PENDING_KEY = 'pendingReadKeys';
 const REQUEST_TIMEOUT_MS = 10_000;
+
+function readConfig(): PairingConfig | null {
+  const stored = readJSON<{ serverURL?: string; token?: string }>(CONFIG_KEY);
+  if (!stored?.serverURL) return null;
+  const secretToken = getSecretSync(TOKEN_KEY);
+  const token = secretToken ?? stored.token ?? '';
+  if (!token) return null;
+  // Migrate legacy plaintext token into SecureStore on first read.
+  if (!secretToken && stored.token) {
+    setSecretSync(TOKEN_KEY, stored.token);
+    writeJSON(CONFIG_KEY, { serverURL: stored.serverURL });
+  }
+  return { serverURL: stored.serverURL, token };
+}
 
 async function fetchWithTimeout(input: string, init: RequestInit = {}): Promise<Response> {
   const controller = new AbortController();
@@ -105,7 +121,7 @@ function writeJSON(key: string, value: unknown): void {
 const SyncContext = createContext<SyncContextValue | null>(null);
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
-  const [config, setConfig] = useState<PairingConfig | null>(() => readJSON<PairingConfig>(CONFIG_KEY));
+  const [config, setConfig] = useState<PairingConfig | null>(() => readConfig());
   const [snapshot, setSnapshot] = useState<CachedSnapshot>(() =>
     readJSON<CachedSnapshot>(CACHE_KEY) ?? { feeds: [], articles: [], syncedAt: '' }
   );
@@ -116,31 +132,41 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const pendingRef = useRef<string[]>(pendingKeys);
   pendingRef.current = pendingKeys;
 
+  const snapshotRef = useRef<CachedSnapshot>(snapshot);
+  snapshotRef.current = snapshot;
+
   const configRef = useRef<PairingConfig | null>(config);
   configRef.current = config;
 
   const syncingRef = useRef(false);
+  const flushChainRef = useRef<Promise<void>>(Promise.resolve());
+  const markedDuringFetchRef = useRef<Set<string> | null>(null);
 
   const flushPendingReads = useCallback(async (target: PairingConfig): Promise<void> => {
-    const keys = pendingRef.current;
-    if (keys.length === 0) return;
+    const run = async () => {
+      const keys = pendingRef.current;
+      if (keys.length === 0) return;
 
-    const resp = await fetchWithTimeout(`${target.serverURL}/api/reads`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${target.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ keys }),
-    });
-    if (!resp.ok) {
-      throw new Error(`POST /api/reads failed (HTTP ${resp.status})`);
-    }
-    const sentSet = new Set(keys);
-    const remaining = pendingRef.current.filter((k) => !sentSet.has(k));
-    pendingRef.current = remaining;
-    setPendingKeys(remaining);
-    writeJSON(PENDING_KEY, remaining);
+      const resp = await fetchWithTimeout(`${target.serverURL}/api/reads`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${target.token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ keys }),
+      });
+      if (!resp.ok) {
+        throw new Error(`POST /api/reads failed (HTTP ${resp.status})`);
+      }
+      const sentSet = new Set(keys);
+      const remaining = pendingRef.current.filter((k) => !sentSet.has(k));
+      pendingRef.current = remaining;
+      setPendingKeys(remaining);
+      writeJSON(PENDING_KEY, remaining);
+    };
+    const next = flushChainRef.current.catch(() => undefined).then(run);
+    flushChainRef.current = next;
+    await next;
   }, []);
 
   const pingServer = useCallback(async (candidate: PairingConfig): Promise<boolean> => {
@@ -167,6 +193,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       setLastError(null);
       try {
         await flushPendingReads(target);
+        const markedDuringFetch = new Set<string>();
+        markedDuringFetchRef.current = markedDuringFetch;
         const resp = await fetchWithTimeout(`${target.serverURL}/api/feeds`, {
           headers: { Authorization: `Bearer ${target.token}` },
         });
@@ -175,25 +203,24 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         }
         const data = (await resp.json()) as { feeds: Feed[]; articles: FeedArticle[] };
         const pendingSet = new Set(pendingRef.current);
-        setSnapshot((prev) => {
-          const locallyRead = new Set(prev.articles.filter((a) => a.read).map((a) => articleKey(a)));
-          const mergedArticles = data.articles.map((a) => {
-            const key = articleKey(a);
-            return a.read || pendingSet.has(key) || locallyRead.has(key) ? { ...a, read: true } : a;
-          });
-          const nextSnapshot: CachedSnapshot = {
-            feeds: data.feeds,
-            articles: mergedArticles,
-            syncedAt: new Date().toISOString(),
-          };
-          writeJSON(CACHE_KEY, nextSnapshot);
-          return nextSnapshot;
+        const mergedArticles = data.articles.map((a) => {
+          const key = articleKey(a);
+          return a.read || pendingSet.has(key) || markedDuringFetch.has(key) ? { ...a, read: true } : a;
         });
+        const nextSnapshot: CachedSnapshot = {
+          feeds: data.feeds,
+          articles: mergedArticles,
+          syncedAt: new Date().toISOString(),
+        };
+        snapshotRef.current = nextSnapshot;
+        setSnapshot(nextSnapshot);
+        writeJSON(CACHE_KEY, nextSnapshot);
         return true;
       } catch (error) {
         setLastError(error instanceof Error ? error.message : String(error));
         return false;
       } finally {
+        markedDuringFetchRef.current = null;
         syncingRef.current = false;
         setIsSyncing(false);
       }
@@ -208,27 +235,29 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     };
     setConfig(clean);
     configRef.current = clean;
-    writeJSON(CONFIG_KEY, clean);
+    writeJSON(CONFIG_KEY, { serverURL: clean.serverURL });
+    setSecretSync(TOKEN_KEY, clean.token);
   }, []);
 
   const clearConfig = useCallback(() => {
     setConfig(null);
     configRef.current = null;
     storage.setItemSync(CONFIG_KEY, '');
+    setSecretSync(TOKEN_KEY, '');
   }, []);
 
   const markRead = useCallback(
     (article: FeedArticle) => {
       const key = articleKey(article);
+      markedDuringFetchRef.current?.add(key);
       if (!article.read) {
-        setSnapshot((prev) => {
-          const next = {
-            ...prev,
-            articles: prev.articles.map((a) => (articleKey(a) === key ? { ...a, read: true } : a)),
-          };
-          writeJSON(CACHE_KEY, next);
-          return next;
-        });
+        const nextSnapshot: CachedSnapshot = {
+          ...snapshotRef.current,
+          articles: snapshotRef.current.articles.map((a) => (articleKey(a) === key ? { ...a, read: true } : a)),
+        };
+        snapshotRef.current = nextSnapshot;
+        setSnapshot(nextSnapshot);
+        writeJSON(CACHE_KEY, nextSnapshot);
         if (!pendingRef.current.includes(key)) {
           const nextPending = [...pendingRef.current, key];
           pendingRef.current = nextPending;

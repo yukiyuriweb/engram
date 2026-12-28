@@ -21,6 +21,7 @@ export function AppInfo() {
   const fields: [string, string | null | undefined][] = [
     ['アプリのバージョン', appVersion],
     ['ビルド番号', buildNumber],
+    ['Expo SDK バージョン', Constants.expoConfig?.sdkVersion],
     ['更新チャンネル', onWeb ? null : Updates.channel],
     ['ランタイムバージョン', onWeb ? null : Updates.runtimeVersion],
     ['適用中の更新', updateSource],

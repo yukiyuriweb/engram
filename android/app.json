@@ -6,11 +6,14 @@
     "version": "0.1.0",
     "scheme": "engram-sync",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "android": {
       "package": "com.yukiyuriweb.engram",
       "adaptiveIcon": {
-        "backgroundColor": "#6E1926"
+        "foregroundImage": "./assets/icon.png",
+        "backgroundColor": "#6E1926",
+        "monochromeImage": "./assets/icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false
     },
@@ -22,7 +25,16 @@
         {
           "cameraPermission": "Allow Engram to scan pairing QR codes from your Mac."
         }
-      ]
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      "expo-secure-store"
     ],
     "updates": {
       "url": "https://u.expo.dev/REPLACE_WITH_EAS_PROJECT_ID"
