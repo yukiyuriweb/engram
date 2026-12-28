@@ -267,7 +267,10 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           document.querySelector(".it-MdContent") ||
           document.querySelector(".note-common-styles__textnote-body") ||
           document.querySelector("[itemprop~='articleBody']") ||
-          document.querySelector(".article-body-inner, .article-body, .entry-content, .post-content") ||
+          document.querySelector(".article-body-inner") ||
+          document.querySelector(".article-body") ||
+          document.querySelector(".entry-content") ||
+          document.querySelector(".post-content") ||
           document.querySelector("article, main, [role='main']") ||
           document.body;
 
