@@ -1,9 +1,10 @@
 # Engram for Android
 
-Companion Expo app (Expo Router, SDK 58) for reading RSS feeds and syncing read state directly with Engram on macOS over Tailscale.
+Companion Expo app (Expo Router, SDK 58) for reading RSS feeds, Read Later, and Tomes, and syncing read state directly with Engram on macOS over Tailscale.
 
 ## Features
 
+- **Read Later and Tomes** — Reads articles saved on your Mac in the same layout as the Mac app. Read Later articles are downloaded on sync; articles in other Tomes are downloaded when first opened. Downloaded articles, including their images, can be read offline.
 - **Direct Tailscale sync** — Connects to `LocalSyncServer` on your Mac with a Bearer token. No cloud intermediary required.
 - **Bi-directional read sync** — Opening an article marks it read locally, queues the key in `storage`, and flushes `POST /api/reads` to your Mac immediately (or on the next sync when back online).
 - **QR code pairing** — Scan the QR code shown under **File → Direct Sync (Tailscale)…** on macOS using `expo-camera`, or paste the `engram-sync://pair?...` URL / host & token manually.

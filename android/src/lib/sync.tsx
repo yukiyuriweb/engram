@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import { hasCachedArticle, pruneCachedArticles, readCachedArticle, writeCachedArticle } from '@/lib/articleCache';
 import storage from '@/lib/storage';
 import { getSecretSync, setSecretSync } from '@/lib/secureStorage';
 
@@ -20,6 +21,23 @@ export interface FeedArticle {
   readAt: string | null;
   image?: string;
   excerpt?: string;
+}
+
+export interface Tome {
+  id: string;
+  title: string;
+  isReadLater: boolean;
+  articleIDs: string[];
+}
+
+export interface SavedArticle {
+  id: string;
+  title: string;
+  url: string;
+  site?: string;
+  saved: string;
+  /** Changes when the article's content changes on the Mac. */
+  revision: string;
 }
 
 type WireFeedArticle = Omit<FeedArticle, 'readAt'> & { readAt?: string | null; read?: boolean };
@@ -45,10 +63,17 @@ interface CachedSnapshot {
   syncedAt: string;
 }
 
+interface Library {
+  tomes: Tome[];
+  articles: SavedArticle[];
+}
+
 interface SyncContextValue {
   config: PairingConfig | null;
   feeds: Feed[];
   articles: FeedArticle[];
+  tomes: Tome[];
+  savedArticles: SavedArticle[];
   keptReadKeys: ReadonlySet<string>;
   pendingReadCount: number;
   syncedAt: string | null;
@@ -61,13 +86,18 @@ interface SyncContextValue {
   markRead: (article: FeedArticle) => void;
   markReadBatch: (articles: FeedArticle[], options?: { keepInList?: boolean }) => void;
   articleKey: (article: FeedArticle) => string;
+  /** Returns the self-contained HTML of a saved article, from the device if it was downloaded before. */
+  loadArticleHTML: (article: SavedArticle) => Promise<string>;
 }
 
 const CONFIG_KEY = 'syncConfig';
 const TOKEN_KEY = 'syncToken';
 const CACHE_KEY = 'feedsCache';
+const LIBRARY_KEY = 'libraryCache';
 const PENDING_KEY = 'pendingReadKeys';
 const REQUEST_TIMEOUT_MS = 10_000;
+/** Articles include their images and can be several megabytes. */
+const ARTICLE_TIMEOUT_MS = 60_000;
 
 function readConfig(): PairingConfig | null {
   const stored = readJSON<{ serverURL?: string; token?: string }>(CONFIG_KEY);
@@ -90,6 +120,34 @@ async function fetchWithTimeout(input: string, init: RequestInit = {}): Promise<
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function fetchJSON<T>(target: PairingConfig, path: string): Promise<T> {
+  const resp = await fetchWithTimeout(`${target.serverURL}${path}`, {
+    headers: { Authorization: `Bearer ${target.token}` },
+  });
+  if (!resp.ok) throw new Error(`GET ${path} failed (HTTP ${resp.status})`);
+  return (await resp.json()) as T;
+}
+
+async function fetchArticleHTML(target: PairingConfig, id: string): Promise<string> {
+  const controller = new AbortController();
+  // Unlike fetchWithTimeout, keep the timer running until the whole body has arrived.
+  const timer = setTimeout(() => controller.abort(), ARTICLE_TIMEOUT_MS);
+  try {
+    const resp = await fetch(`${target.serverURL}/api/articles/${encodeURIComponent(id)}/html`, {
+      headers: { Authorization: `Bearer ${target.token}` },
+      signal: controller.signal,
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    return await resp.text();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function cacheName(article: SavedArticle): string {
+  return `${article.id}_${article.revision}.html`;
 }
 
 export function articleKey(article: Pick<FeedArticle, 'feed' | 'id'>): string {
@@ -145,6 +203,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       syncedAt: cached.syncedAt ?? '',
     };
   });
+  const [library, setLibrary] = useState<Library>(() => readJSON<Library>(LIBRARY_KEY) ?? { tomes: [], articles: [] });
   const [pendingKeys, setPendingKeys] = useState<string[]>(() => readJSON<string[]>(PENDING_KEY) ?? []);
   const [keptReadKeys, setKeptReadKeys] = useState<Set<string>>(() => new Set());
   const [isSyncing, setIsSyncing] = useState(false);
@@ -201,6 +260,68 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const articleLoadsRef = useRef(new Map<string, Promise<string>>());
+
+  const loadArticleHTML = useCallback((article: SavedArticle): Promise<string> => {
+    const name = cacheName(article);
+    // Share one download between the background prefetch and the reader.
+    const running = articleLoadsRef.current.get(name);
+    if (running) return running;
+
+    const load = (async () => {
+      const cached = await readCachedArticle(name);
+      if (cached) return cached;
+      const target = configRef.current;
+      if (!target) throw new Error('サーバーが未設定です');
+      const html = await fetchArticleHTML(target, article.id);
+      // Reading still works when the article cannot be stored, for example when the disk is full.
+      await writeCachedArticle(name, html).catch(() => undefined);
+      return html;
+    })().finally(() => articleLoadsRef.current.delete(name));
+    articleLoadsRef.current.set(name, load);
+    return load;
+  }, []);
+
+  const prefetchingRef = useRef(false);
+
+  /** Downloads Read Later articles one at a time so that they can be read offline. */
+  const prefetchReadLater = useCallback(
+    async (next: Library): Promise<void> => {
+      if (prefetchingRef.current) return;
+      prefetchingRef.current = true;
+      try {
+        const ids = new Set(next.tomes.find((t) => t.isReadLater)?.articleIDs);
+        for (const article of next.articles) {
+          if (ids.has(article.id) && !hasCachedArticle(cacheName(article))) await loadArticleHTML(article);
+        }
+      } catch {
+        // The Mac went out of reach; the next sync continues from here.
+      } finally {
+        prefetchingRef.current = false;
+      }
+    },
+    [loadArticleHTML]
+  );
+
+  const syncLibrary = useCallback(
+    async (target: PairingConfig): Promise<void> => {
+      const [tomes, articles] = await Promise.all([
+        fetchJSON<Tome[]>(target, '/api/tomes'),
+        fetchJSON<SavedArticle[]>(target, '/api/articles'),
+      ]);
+      const next: Library = { tomes, articles };
+      setLibrary(next);
+      writeJSON(LIBRARY_KEY, next);
+      try {
+        pruneCachedArticles(new Set(articles.map(cacheName)));
+      } catch {
+        // Stale files only take up space; the next sync tries again.
+      }
+      void prefetchReadLater(next);
+    },
+    [prefetchReadLater]
+  );
+
   const syncNow = useCallback(
     async (overrideConfig?: PairingConfig): Promise<boolean> => {
       if (syncingRef.current) return false;
@@ -242,6 +363,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         setSnapshot(nextSnapshot);
         setKeptReadKeys(new Set());
         writeJSON(CACHE_KEY, nextSnapshot);
+        await syncLibrary(target);
         return true;
       } catch (error) {
         setLastError(error instanceof Error ? error.message : String(error));
@@ -252,7 +374,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         setIsSyncing(false);
       }
     },
-    [flushPendingReads]
+    [flushPendingReads, syncLibrary]
   );
 
   const saveConfig = useCallback((next: PairingConfig) => {
@@ -353,6 +475,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       config,
       feeds: snapshot.feeds,
       articles: snapshot.articles,
+      tomes: library.tomes,
+      savedArticles: library.articles,
       keptReadKeys,
       pendingReadCount: pendingKeys.length,
       syncedAt: snapshot.syncedAt || null,
@@ -365,8 +489,9 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       markRead,
       markReadBatch,
       articleKey,
+      loadArticleHTML,
     }),
-    [config, snapshot, keptReadKeys, pendingKeys.length, isSyncing, lastError, saveConfig, clearConfig, syncNow, pingServer, markRead, markReadBatch]
+    [config, snapshot, library, keptReadKeys, pendingKeys.length, isSyncing, lastError, saveConfig, clearConfig, syncNow, pingServer, markRead, markReadBatch, loadArticleHTML]
   );
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
