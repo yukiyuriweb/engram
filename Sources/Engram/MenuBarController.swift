@@ -114,6 +114,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
     }
 
+    func refreshBadge() {
+        showUnread(unreadCount)
+        NSApp.dockTile.display()
+    }
+
     private func showUnread(_ count: Int) {
         unreadCount = count
         NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil

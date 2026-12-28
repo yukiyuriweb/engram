@@ -176,6 +176,7 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     func openMainWindow() {
         NSApp.setActivationPolicy(.regular)
+        menuBar?.refreshBadge()
         if let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) {
             if window.isMiniaturized {
                 window.deminiaturize(nil)
