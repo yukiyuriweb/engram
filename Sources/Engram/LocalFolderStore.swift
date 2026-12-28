@@ -79,9 +79,9 @@ enum LocalFolderScanner {
     static func extractTitle(from url: URL) -> String? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: 4096),
-              let prefix = String(data: data, encoding: .utf8)
-        else { return nil }
+        guard let data = try? handle.read(upToCount: 4096), !data.isEmpty else { return nil }
+        // Lossy UTF-8 decoding prevents multibyte characters split at the 4096-byte boundary from failing.
+        let prefix = String(decoding: data, as: UTF8.self)
 
         let (fmTitle, body) = splitFrontmatter(prefix)
         if let fmTitle, !fmTitle.isEmpty {

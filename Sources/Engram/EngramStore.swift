@@ -877,8 +877,8 @@ final class EngramStore: ObservableObject {
             let scanned = LocalFolderScanner.scan(folderURL: url)
             await MainActor.run { [weak self] in
                 guard let self else { return }
-                self.isScanningFolder = false
                 guard case .folder(let current) = self.sidebarSelection, current == targetPath else { return }
+                self.isScanningFolder = false
                 self.folderFiles = scanned
                 if let selected = self.selectedFolderFileID,
                    let updated = scanned.first(where: { $0.id == selected })

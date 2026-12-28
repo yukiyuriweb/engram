@@ -290,54 +290,7 @@ struct ContentView: View {
                 if let feedArticle = store.selectedFeedArticle {
                     pickingTomeForFeedArticle = feedArticle
                 }
-            } else if store.sidebarSelection?.isFolderScope == true {
-            if let file = store.selectedFolderFile, let bundle = store.selectedFolderBundle {
-                VStack(spacing: 0) {
-                    if store.showRawMarkdown {
-                        ScrollView {
-                            Text(bundle.body)
-                                .font(.system(.body, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(24)
-                        }
-                    } else {
-                        ArticleWebView(
-                            article: bundle,
-                            fontSize: store.fontSize,
-                            initialScroll: 0,
-                            localFolderRoot: file.folderRoot
-                        ) { _ in }
-                    }
-                }
-                .toolbar {
-                    ToolbarItemGroup(placement: .automatic) {
-                        Button {
-                            store.showRawMarkdown.toggle()
-                        } label: {
-                            Label(
-                                store.showRawMarkdown ? String(localized: "Rendered") : String(localized: "Raw Markdown"),
-                                systemImage: store.showRawMarkdown ? "doc.richtext" : "chevron.left.forwardslash.chevron.right"
-                            )
-                        }
-                        .help(store.showRawMarkdown ? String(localized: "Show Rendered View") : String(localized: "Show Raw Markdown"))
-
-                        Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([file.url])
-                        } label: {
-                            Label(String(localized: "Reveal in Finder"), systemImage: "folder")
-                        }
-                        .help(String(localized: "Reveal in Finder"))
-                    }
-                }
-            } else {
-                ContentUnavailableView(
-                    String(localized: "No Markdown File Selected"),
-                    systemImage: "doc.text",
-                    description: Text(String(localized: "Select a Markdown file from the list to preview it."))
-                )
-            }
-        } else if let article = store.selectedArticle {
+            } else if let article = store.selectedArticle {
                 pickingTomeForArticle = article
             }
         }

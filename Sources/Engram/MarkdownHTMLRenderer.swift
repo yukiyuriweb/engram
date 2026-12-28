@@ -876,6 +876,7 @@ enum MarkdownHTMLRenderer {
            !trimmed.isEmpty,
            !trimmed.contains("://"),
            !trimmed.hasPrefix("//"),
+           !trimmed.hasPrefix("/"),
            !trimmed.hasPrefix("data:"),
            !trimmed.hasPrefix("#")
         {
