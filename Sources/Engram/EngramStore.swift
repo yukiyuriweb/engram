@@ -52,6 +52,8 @@ final class EngramStore: ObservableObject {
     }
     /// Articles marked read during the current view stay visible (dimmed) until Refresh or switching feeds, matching Fount.
     @Published private var keptReadFeedKeys: Set<String> = []
+    /// Articles explicitly marked unread during the current view stay unread when navigating away.
+    private var manuallyUnreadFeedKeys: Set<String> = []
     static let defaultListTextSize: Double = 15
     static let listTextSizeRange: ClosedRange<Double> = 11...24
     /// List row title font size, matching Fount's ArticleRowMetrics.
@@ -117,6 +119,7 @@ final class EngramStore: ObservableObject {
         didSet {
             if sidebarSelection != oldValue {
                 keptReadFeedKeys.removeAll()
+                manuallyUnreadFeedKeys.removeAll()
             }
         }
     }
@@ -901,10 +904,17 @@ final class EngramStore: ObservableObject {
         feedArticles[i].readAt = read ? Date() : nil
         if read {
             keptReadFeedKeys.insert(key)
+            manuallyUnreadFeedKeys.remove(key)
         } else {
             keptReadFeedKeys.remove(key)
+            manuallyUnreadFeedKeys.insert(key)
         }
         readingState.updateFeeds(feeds, articles: feedArticles)
+    }
+
+    func markFeedArticleReadOnLeave(_ key: String) {
+        guard !manuallyUnreadFeedKeys.contains(key) else { return }
+        setFeedArticleRead(key, true)
     }
 
     func markAllFeedArticlesRead(feedURL: String?) {
@@ -928,6 +938,7 @@ final class EngramStore: ObservableObject {
     func refreshFeeds() {
         guard !isRefreshingFeeds, !feeds.isEmpty else { return }
         keptReadFeedKeys.removeAll()
+        manuallyUnreadFeedKeys.removeAll()
         isRefreshingFeeds = true
         statusMessage = String(localized: "Updating feeds…")
         let urls = feeds.map(\.url)

@@ -463,9 +463,11 @@ struct ContentView: View {
                     }
             }
         }
-        .onChange(of: store.selectedFeedArticleKey) { _, newKey in
-            if let newKey {
-                store.setFeedArticleRead(newKey, true)
+        .onChange(of: store.selectedFeedArticleKey) { oldKey, newKey in
+            // Mark read only when leaving an article for another one, so a crash or accidental close
+            // while reading keeps the current article unread.
+            if let oldKey, oldKey != newKey, newKey != nil {
+                store.markFeedArticleReadOnLeave(oldKey)
             }
         }
         .background(
