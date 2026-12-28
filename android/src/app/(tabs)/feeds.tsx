@@ -1,7 +1,7 @@
 import { useTheme } from 'expo-router';
 import { useMemo } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
-import { useSync } from '@/lib/sync';
+import { isArticleRead, useSync } from '@/lib/sync';
 
 export default function FeedsScreen() {
   const { colors } = useTheme();
@@ -10,7 +10,7 @@ export default function FeedsScreen() {
   const unreadByFeed = useMemo(() => {
     const counts = new Map<string, number>();
     for (const a of articles) {
-      if (!a.read) {
+      if (!isArticleRead(a)) {
         counts.set(a.feed, (counts.get(a.feed) ?? 0) + 1);
       }
     }

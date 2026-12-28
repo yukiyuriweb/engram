@@ -16,9 +16,22 @@ export interface FeedArticle {
   title: string;
   link: string;
   date: string;
-  read: boolean;
+  /** Timestamp when the article was marked read; null means unread. */
+  readAt: string | null;
   image?: string;
   excerpt?: string;
+}
+
+type WireFeedArticle = Omit<FeedArticle, 'readAt'> & { readAt?: string | null; read?: boolean };
+const LEGACY_READ_AT = '0001-01-01T00:00:00.000Z';
+
+export function isArticleRead(article: Pick<FeedArticle, 'readAt'>): boolean {
+  return article.readAt != null && article.readAt.length > 0;
+}
+
+function normalizeArticle(raw: WireFeedArticle): FeedArticle {
+  const { read, readAt, ...rest } = raw;
+  return { ...rest, readAt: readAt ?? (read ? LEGACY_READ_AT : null) };
 }
 
 export interface PairingConfig {
@@ -123,9 +136,15 @@ const SyncContext = createContext<SyncContextValue | null>(null);
 
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const [config, setConfig] = useState<PairingConfig | null>(() => readConfig());
-  const [snapshot, setSnapshot] = useState<CachedSnapshot>(() =>
-    readJSON<CachedSnapshot>(CACHE_KEY) ?? { feeds: [], articles: [], syncedAt: '' }
-  );
+  const [snapshot, setSnapshot] = useState<CachedSnapshot>(() => {
+    const cached = readJSON<{ feeds?: Feed[]; articles?: WireFeedArticle[]; syncedAt?: string }>(CACHE_KEY);
+    if (!cached) return { feeds: [], articles: [], syncedAt: '' };
+    return {
+      feeds: cached.feeds ?? [],
+      articles: (cached.articles ?? []).map(normalizeArticle),
+      syncedAt: cached.syncedAt ?? '',
+    };
+  });
   const [pendingKeys, setPendingKeys] = useState<string[]>(() => readJSON<string[]>(PENDING_KEY) ?? []);
   const [keptReadKeys, setKeptReadKeys] = useState<Set<string>>(() => new Set());
   const [isSyncing, setIsSyncing] = useState(false);
@@ -203,11 +222,16 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
         if (!resp.ok) {
           throw new Error(`GET /api/feeds failed (HTTP ${resp.status})`);
         }
-        const data = (await resp.json()) as { feeds: Feed[]; articles: FeedArticle[] };
+        const data = (await resp.json()) as { feeds: Feed[]; articles: WireFeedArticle[] };
         const pendingSet = new Set(pendingRef.current);
-        const mergedArticles = data.articles.map((a) => {
+        const nowISO = new Date().toISOString();
+        const mergedArticles = data.articles.map((raw) => {
+          const a = normalizeArticle(raw);
           const key = articleKey(a);
-          return a.read || pendingSet.has(key) || markedDuringFetch.has(key) ? { ...a, read: true } : a;
+          if (!a.readAt && (pendingSet.has(key) || markedDuringFetch.has(key))) {
+            return { ...a, readAt: nowISO };
+          }
+          return a;
         });
         const nextSnapshot: CachedSnapshot = {
           feeds: data.feeds,
@@ -256,15 +280,16 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       for (const article of targets) {
         const key = articleKey(article);
         markedDuringFetchRef.current?.add(key);
-        if (!article.read) {
+        if (!isArticleRead(article)) {
           unreadKeys.add(key);
         }
       }
       if (unreadKeys.size > 0) {
+        const nowISO = new Date().toISOString();
         const nextSnapshot: CachedSnapshot = {
           ...snapshotRef.current,
           articles: snapshotRef.current.articles.map((a) =>
-            unreadKeys.has(articleKey(a)) ? { ...a, read: true } : a
+            unreadKeys.has(articleKey(a)) && !isArticleRead(a) ? { ...a, readAt: nowISO } : a
           ),
         };
         snapshotRef.current = nextSnapshot;
