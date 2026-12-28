@@ -183,9 +183,10 @@ final class EngramStore: ObservableObject {
     func markFeedArticlesRead(keys: [String], keepInList: Bool = false) -> Int {
         let keySet = Set(keys)
         guard !keySet.isEmpty else { return 0 }
+        let now = Date()
         var updated = 0
         for i in feedArticles.indices where !feedArticles[i].read && keySet.contains(feedArticles[i].key) {
-            feedArticles[i].read = true
+            feedArticles[i].readAt = now
             if keepInList {
                 keptReadFeedKeys.insert(feedArticles[i].key)
             }
@@ -897,7 +898,7 @@ final class EngramStore: ObservableObject {
 
     func setFeedArticleRead(_ key: String, _ read: Bool) {
         guard let i = feedArticles.firstIndex(where: { $0.key == key }), feedArticles[i].read != read else { return }
-        feedArticles[i].read = read
+        feedArticles[i].readAt = read ? Date() : nil
         if read {
             keptReadFeedKeys.insert(key)
         } else {
@@ -907,14 +908,17 @@ final class EngramStore: ObservableObject {
     }
 
     func markAllFeedArticlesRead(feedURL: String?) {
+        let now = Date()
         if let feedURL {
             for i in feedArticles.indices where feedArticles[i].feed == feedURL {
-                feedArticles[i].read = true
+                if feedArticles[i].readAt == nil {
+                    feedArticles[i].readAt = now
+                }
                 keptReadFeedKeys.remove(feedArticles[i].key)
             }
         } else {
-            for i in feedArticles.indices {
-                feedArticles[i].read = true
+            for i in feedArticles.indices where feedArticles[i].readAt == nil {
+                feedArticles[i].readAt = now
             }
             keptReadFeedKeys.removeAll()
         }
@@ -981,7 +985,7 @@ final class EngramStore: ObservableObject {
                         title: item.title,
                         link: item.link,
                         date: date ?? now,
-                        read: false,
+                        readAt: nil,
                         image: item.image,
                         excerpt: item.excerpt
                     )

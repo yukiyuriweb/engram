@@ -128,4 +128,70 @@ final class FeedIntegrationTests: XCTestCase {
         store.unsubscribeFeed(feedB)
         XCTAssertEqual(store.visibleFeedArticles.map(\.key), [keyA])
     }
+
+    @MainActor
+    func testFeedArticleReadAtSingleSourceOfTruthAndLegacyMigration() throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+
+        // Legacy JSON with `read: true` migrates to `readAt = .distantPast`.
+        let legacyJSON = """
+        {"id":"1","feed":"https://example.com/feed.xml","title":"Legacy","link":"https://example.com/1","date":"2026-12-28T00:00:00Z","read":true}
+        """
+        let migrated = try decoder.decode(FeedArticle.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(migrated.read)
+        XCTAssertEqual(migrated.readAt, .distantPast)
+
+        // Encoding persists `readAt` and omits any redundant `read` boolean flag.
+        let encoded = try encoder.encode(migrated)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNil(obj["read"])
+        XCTAssertNotNil(obj["readAt"])
+
+        // Unread article has nil readAt and omits both keys when encoded.
+        let unread = FeedArticle(
+            id: "2",
+            feed: "https://example.com/feed.xml",
+            title: "Unread",
+            link: "https://example.com/2",
+            date: Date(),
+            readAt: nil
+        )
+        XCTAssertFalse(unread.read)
+        let unreadObj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(unread)) as? [String: Any])
+        XCTAssertNil(unreadObj["read"])
+        XCTAssertNil(unreadObj["readAt"])
+
+        // markAllFeedArticlesRead preserves original readAt of already-read items.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EngramFeedTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let stateStore = ReadingStateStore(fileURL: dir.appendingPathComponent("state.json"))
+        let store = EngramStore(rootURL: dir, readingState: stateStore)
+        let feedURL = "https://example.com/feed.xml"
+        store.mergeFeed(
+            ParsedFeed(
+                title: "Example",
+                siteURL: "https://example.com",
+                items: [
+                    ParsedItem(id: "a", title: "A", link: "https://example.com/a", date: Date()),
+                    ParsedItem(id: "b", title: "B", link: "https://example.com/b", date: Date()),
+                ]
+            ),
+            into: feedURL
+        )
+        let keyA = feedURL + "\na"
+        let keyB = feedURL + "\nb"
+        store.setFeedArticleRead(keyA, true)
+        let firstReadAt = try XCTUnwrap(store.feedArticles.first(where: { $0.key == keyA })?.readAt)
+        store.markAllFeedArticlesRead(feedURL: nil)
+        XCTAssertEqual(store.feedArticles.first(where: { $0.key == keyA })?.readAt, firstReadAt)
+        XCTAssertNotNil(store.feedArticles.first(where: { $0.key == keyB })?.readAt)
+        store.setFeedArticleRead(keyB, false)
+        XCTAssertNil(store.feedArticles.first(where: { $0.key == keyB })?.readAt)
+    }
 }
