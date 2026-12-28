@@ -180,12 +180,15 @@ final class EngramStore: ObservableObject {
         syncServer?.updateToken(token)
     }
 
-    func markFeedArticlesRead(keys: [String]) -> Int {
+    func markFeedArticlesRead(keys: [String], keepInList: Bool = false) -> Int {
         let keySet = Set(keys)
         guard !keySet.isEmpty else { return 0 }
         var updated = 0
         for i in feedArticles.indices where !feedArticles[i].read && keySet.contains(feedArticles[i].key) {
             feedArticles[i].read = true
+            if keepInList {
+                keptReadFeedKeys.insert(feedArticles[i].key)
+            }
             updated += 1
         }
         if updated > 0 {
