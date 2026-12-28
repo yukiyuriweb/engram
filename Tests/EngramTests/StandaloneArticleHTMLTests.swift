@@ -64,9 +64,23 @@ final class StandaloneArticleHTMLTests: XCTestCase {
         XCTAssertTrue(math.contains("data:font/woff2;base64,"))
         XCTAssertFalse(math.contains("url(fonts/"))
 
+        let mermaid = render("```mermaid\ngraph TD; A-->B\n```")
+        XCTAssertEqual(mermaid.components(separatedBy: "<script src=\"data:").count, 2)
+        XCTAssertFalse(mermaid.contains("<style media="))
+
         let code = render("```swift\nlet a = 1\n```")
         XCTAssertEqual(code.components(separatedBy: "<script src=\"data:").count, 2)
         XCTAssertTrue(code.contains("<style media=\"(prefers-color-scheme: dark)\">"))
+    }
+
+    func testRevisionChangesWithSite() {
+        let original = article("one")
+        var renamed = original.metadata
+        renamed.site = "Example"
+        XCTAssertNotEqual(
+            StandaloneArticleHTML.revision(metadata: original.metadata, body: original.body),
+            StandaloneArticleHTML.revision(metadata: renamed, body: original.body)
+        )
     }
 
     func testRevisionChangesWithBody() {
