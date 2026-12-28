@@ -274,6 +274,12 @@ private struct EngramCommands: Commands {
             }
             .disabled(store.feeds.isEmpty)
 
+            Divider()
+
+            Button(String(localized: "Direct Sync (Tailscale)…")) {
+                store.onShowSyncPairingSheet?()
+            }
+
             Button(String(localized: "Add Multiple URLs…")) {
                 store.onShowBatchImportSheet?()
             }

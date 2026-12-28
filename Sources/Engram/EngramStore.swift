@@ -92,6 +92,24 @@ final class EngramStore: ObservableObject {
         }
     }
     @Published var articleOnlyEnabled: Bool = ArticleOnly.isEnabled
+    @Published var syncServerEnabled: Bool = UserDefaults.standard.bool(forKey: "syncServerEnabled") {
+        didSet {
+            UserDefaults.standard.set(syncServerEnabled, forKey: "syncServerEnabled")
+            updateSyncServerState()
+        }
+    }
+    @Published private(set) var syncServerToken: String = {
+        if let existing = UserDefaults.standard.string(forKey: "syncServerToken"), !existing.isEmpty {
+            return existing
+        }
+        let generated = LocalSyncServer.generateToken()
+        UserDefaults.standard.set(generated, forKey: "syncServerToken")
+        return generated
+    }()
+    @Published private(set) var syncServerError: String?
+
+    var onShowSyncPairingSheet: (() -> Void)?
+    private var syncServer: LocalSyncServer?
     @Published var sidebarSelection: SidebarSelection? = .allArticles
     @Published var selectedArticleID: String?
     @Published var selectedFeedArticleKey: String?
@@ -141,6 +159,131 @@ final class EngramStore: ObservableObject {
             guard let self, Date() > self.suppressWatcherUntil else { return }
             self.reloadTomesOnly()
         }
+        if syncServerEnabled {
+            updateSyncServerState()
+        }
+    }
+
+    func regenerateSyncToken() {
+        let token = LocalSyncServer.generateToken()
+        syncServerToken = token
+        UserDefaults.standard.set(token, forKey: "syncServerToken")
+        syncServer?.updateToken(token)
+    }
+
+    func markFeedArticlesRead(keys: [String]) -> Int {
+        let keySet = Set(keys)
+        guard !keySet.isEmpty else { return 0 }
+        var updated = 0
+        for i in feedArticles.indices where !feedArticles[i].read && keySet.contains(feedArticles[i].key) {
+            feedArticles[i].read = true
+            updated += 1
+        }
+        if updated > 0 {
+            readingState.updateFeeds(feeds, articles: feedArticles)
+        }
+        return updated
+    }
+
+    private func updateSyncServerState() {
+        if syncServerEnabled {
+            if syncServer == nil {
+                let provider = makeSyncDataProvider()
+                let server = LocalSyncServer(
+                    port: LocalSyncServer.defaultPort,
+                    token: syncServerToken,
+                    provider: provider
+                ) { [weak self] error in
+                    Task { @MainActor in
+                        self?.syncServerError = error.localizedDescription
+                        self?.syncServer = nil
+                    }
+                }
+                do {
+                    try server.start()
+                    syncServer = server
+                    syncServerError = nil
+                } catch {
+                    syncServerError = error.localizedDescription
+                }
+            }
+        } else {
+            syncServer?.stop()
+            syncServer = nil
+            syncServerError = nil
+        }
+    }
+
+    private func makeSyncDataProvider() -> LocalSyncServer.DataProvider {
+        let root = rootURL
+        return LocalSyncServer.DataProvider(
+            fetchFeeds: { [weak self] in
+                await MainActor.run {
+                    guard let self else { return LocalSyncServer.FeedsPayload(feeds: [], articles: []) }
+                    return LocalSyncServer.FeedsPayload(feeds: self.feeds, articles: self.feedArticles)
+                }
+            },
+            markReads: { [weak self] keys in
+                await MainActor.run {
+                    self?.markFeedArticlesRead(keys: keys) ?? 0
+                }
+            },
+            fetchTomes: { [weak self] in
+                await MainActor.run {
+                    guard let self else { return [] }
+                    return self.tomes.map { tome in
+                        LocalSyncServer.TomeSummary(
+                            id: tome.id,
+                            title: tome.title,
+                            isReadLater: tome.isReadLater,
+                            entryCount: tome.entries.count,
+                            articleIDs: tome.entries.compactMap(\.articleID)
+                        )
+                    }
+                }
+            },
+            fetchArticles: { [weak self] in
+                await MainActor.run {
+                    guard let self else { return [] }
+                    return self.articles.map { bundle in
+                        LocalSyncServer.ArticleSummary(
+                            id: bundle.id,
+                            title: bundle.metadata.title,
+                            url: bundle.metadata.url,
+                            author: bundle.metadata.author,
+                            site: bundle.metadata.site,
+                            published: bundle.metadata.published,
+                            saved: bundle.metadata.saved,
+                            conversion: bundle.metadata.conversion.rawValue
+                        )
+                    }
+                }
+            },
+            fetchMarkdown: { [weak self] articleID in
+                let cachedFolder = await MainActor.run {
+                    self?.articles.first(where: { $0.id == articleID })?.folderURL
+                }
+                return await Task.detached(priority: .utility) {
+                    guard let folder = cachedFolder ?? ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
+                    return try? String(contentsOf: folder.appendingPathComponent("index.md"), encoding: .utf8)
+                }.value
+            },
+            fetchAsset: { [weak self] articleID, fileName in
+                let cachedFolder = await MainActor.run {
+                    self?.articles.first(where: { $0.id == articleID })?.folderURL
+                }
+                return await Task.detached(priority: .utility) {
+                    guard let folder = cachedFolder ?? ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
+                    let assetsDir = folder.appendingPathComponent("assets", isDirectory: true).standardizedFileURL
+                    let fileURL = assetsDir.appendingPathComponent(fileName).standardizedFileURL
+                    guard fileURL.path.hasPrefix(assetsDir.path + "/"),
+                          let data = try? Data(contentsOf: fileURL)
+                    else { return nil }
+                    let ext = fileURL.pathExtension.lowercased()
+                    return (data, LocalSyncServer.mimeType(for: ext))
+                }.value
+            }
+        )
     }
 
     private func markLocalTomeWrite() {

@@ -192,3 +192,16 @@
 "Copy Link" = "リンクをコピー";
 "Export OPML…" = "OPML を書き出す…";
 "Exported %lld feeds." = "%lld 件のフィードを書き出しました。";
+
+/* Direct Sync (Tailscale) */
+"Direct Sync (Tailscale)" = "直接同期（Tailscale）";
+"Direct Sync (Tailscale)…" = "直接同期（Tailscale）…";
+"Share feeds, saved articles, assets, and read state directly with Engram for Android over Tailscale. Only Tailscale and loopback addresses with the bearer token are accepted." = "Tailscale 経由で Engram for Android とフィード・保存記事・画像・既読状態を直接共有します。Tailscale / ローカル接続かつ Bearer トークン一致時のみ応答します。";
+"Enable Local Sync Server" = "ローカル同期サーバーを有効にする";
+"Host / Tailscale IP" = "ホスト / Tailscale IP";
+"Port" = "ポート";
+"Token" = "トークン";
+"Regenerate" = "再生成";
+"Scan this QR code in Engram for Android to pair." = "Engram for Android でこの QR コードを読み取って接続します。";
+"Copy Pairing URL" = "ペアリング URL をコピー";
+"Done" = "完了";

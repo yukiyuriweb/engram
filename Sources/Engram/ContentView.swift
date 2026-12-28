@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var showingOPMLImporter = false
     @State private var showingBatchImportSheet = false
     @State private var showingCalendarImportSheet = false
+    @State private var showingSyncPairingSheet = false
     @State private var showingNewTomeSheet = false
     @State private var newTomeName = ""
     @State private var renamingTome: Tome?
@@ -105,6 +106,9 @@ struct ContentView: View {
         }
         .sheet(isPresented: $showingCalendarImportSheet) {
             AdventCalendarImportSheet(store: store)
+        }
+        .sheet(isPresented: $showingSyncPairingSheet) {
+            SyncPairingSheet(store: store)
         }
         .sheet(isPresented: $showingNewTomeSheet) {
             TextPromptSheet(
@@ -250,6 +254,9 @@ struct ContentView: View {
         }
         store.onShowCalendarImportSheet = {
             showingCalendarImportSheet = true
+        }
+        store.onShowSyncPairingSheet = {
+            showingSyncPairingSheet = true
         }
         store.onShowNewTomeSheet = {
             newTomeName = ""
