@@ -15,7 +15,10 @@
         "backgroundColor": "#6E1926",
         "monochromeImage": "./assets/icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "android.permission.CAMERA"
+      ]
     },
     "plugins": [
       "expo-router",
@@ -23,7 +26,8 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Allow Engram to scan pairing QR codes from your Mac."
+          "cameraPermission": "Allow Engram to scan pairing QR codes from your Mac.",
+          "recordAudioAndroid": false
         }
       ],
       [
@@ -36,8 +40,18 @@
       ],
       "expo-secure-store"
     ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "4b3cc0d6-3455-4fc2-a828-10603bb1bf60"
+      }
+    },
     "updates": {
-      "url": "https://u.expo.dev/REPLACE_WITH_EAS_PROJECT_ID"
+      "url": "https://u.expo.dev/4b3cc0d6-3455-4fc2-a828-10603bb1bf60"
     },
     "runtimeVersion": {
       "policy": "fingerprint"
