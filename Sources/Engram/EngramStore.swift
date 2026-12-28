@@ -193,7 +193,16 @@ final class EngramStore: ObservableObject {
         if syncServerEnabled {
             if syncServer == nil {
                 let provider = makeSyncDataProvider()
-                let server = LocalSyncServer(port: LocalSyncServer.defaultPort, token: syncServerToken, provider: provider)
+                let server = LocalSyncServer(
+                    port: LocalSyncServer.defaultPort,
+                    token: syncServerToken,
+                    provider: provider
+                ) { [weak self] error in
+                    Task { @MainActor in
+                        self?.syncServerError = error.localizedDescription
+                        self?.syncServer = nil
+                    }
+                }
                 do {
                     try server.start()
                     syncServer = server
@@ -254,15 +263,21 @@ final class EngramStore: ObservableObject {
                     }
                 }
             },
-            fetchMarkdown: { articleID in
-                await Task.detached(priority: .utility) {
-                    guard let folder = ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
+            fetchMarkdown: { [weak self] articleID in
+                let cachedFolder = await MainActor.run {
+                    self?.articles.first(where: { $0.id == articleID })?.folderURL
+                }
+                return await Task.detached(priority: .utility) {
+                    guard let folder = cachedFolder ?? ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
                     return try? String(contentsOf: folder.appendingPathComponent("index.md"), encoding: .utf8)
                 }.value
             },
-            fetchAsset: { articleID, fileName in
-                await Task.detached(priority: .utility) {
-                    guard let folder = ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
+            fetchAsset: { [weak self] articleID, fileName in
+                let cachedFolder = await MainActor.run {
+                    self?.articles.first(where: { $0.id == articleID })?.folderURL
+                }
+                return await Task.detached(priority: .utility) {
+                    guard let folder = cachedFolder ?? ArticleBundleStore.findBundle(id: articleID, root: root) else { return nil }
                     let assetsDir = folder.appendingPathComponent("assets", isDirectory: true).standardizedFileURL
                     let fileURL = assetsDir.appendingPathComponent(fileName).standardizedFileURL
                     guard fileURL.path.hasPrefix(assetsDir.path + "/"),

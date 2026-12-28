@@ -85,11 +85,18 @@ final class LocalSyncServer: @unchecked Sendable {
     private let port: UInt16
     private let token: String
     private let provider: DataProvider
+    private let onFailure: (@Sendable (Error) -> Void)?
 
-    init(port: UInt16 = defaultPort, token: String, provider: DataProvider) {
+    init(
+        port: UInt16 = defaultPort,
+        token: String,
+        provider: DataProvider,
+        onFailure: (@Sendable (Error) -> Void)? = nil
+    ) {
         self.port = port
         self.token = token
         self.provider = provider
+        self.onFailure = onFailure
     }
 
     func start() throws {
@@ -100,6 +107,12 @@ final class LocalSyncServer: @unchecked Sendable {
         let listener = try NWListener(using: .tcp, on: nwPort)
         listener.newConnectionHandler = { [weak self] connection in
             self?.handleNewConnection(connection)
+        }
+        listener.stateUpdateHandler = { [weak self] state in
+            if case .failed(let error) = state {
+                self?.onFailure?(error)
+                self?.stop()
+            }
         }
         listener.start(queue: queue)
         self.listener = listener
@@ -135,7 +148,8 @@ final class LocalSyncServer: @unchecked Sendable {
                 return
             }
 
-            if let parsed = Self.parseHTTPRequest(from: next) {
+            switch Self.parseHTTPRequest(from: next) {
+            case .parsed(let parsed):
                 let expectedToken = self.token
                 let provider = self.provider
                 Task {
@@ -152,6 +166,14 @@ final class LocalSyncServer: @unchecked Sendable {
                     }
                 }
                 return
+            case .invalid:
+                self.send(response: .error(400, "Bad Request", message: "Invalid HTTP request"), on: connection)
+                return
+            case .tooLarge:
+                self.send(response: .error(413, "Payload Too Large", message: "Request too large"), on: connection)
+                return
+            case .incomplete:
+                break
             }
 
             if isComplete || error != nil {
@@ -166,6 +188,7 @@ final class LocalSyncServer: @unchecked Sendable {
         let header = "HTTP/1.1 \(response.status) \(response.statusText)\r\n"
             + "Content-Type: \(response.contentType)\r\n"
             + "Content-Length: \(response.body.count)\r\n"
+            + "X-Content-Type-Options: nosniff\r\n"
             + "Cache-Control: no-store\r\n"
             + "Connection: close\r\n\r\n"
         var payload = Data(header.utf8)
@@ -184,14 +207,21 @@ final class LocalSyncServer: @unchecked Sendable {
         var body: Data
     }
 
-    static func parseHTTPRequest(from data: Data) -> ParsedRequest? {
+    enum ParseResult: Sendable {
+        case incomplete
+        case invalid
+        case tooLarge
+        case parsed(ParsedRequest)
+    }
+
+    static func parseHTTPRequest(from data: Data) -> ParseResult {
         let separator = Data("\r\n\r\n".utf8)
-        guard let headerEnd = data.range(of: separator) else { return nil }
-        guard let headerText = String(data: data[..<headerEnd.lowerBound], encoding: .utf8) else { return nil }
+        guard let headerEnd = data.range(of: separator) else { return .incomplete }
+        guard let headerText = String(data: data[..<headerEnd.lowerBound], encoding: .utf8) else { return .invalid }
         let lines = headerText.components(separatedBy: "\r\n")
-        guard let requestLine = lines.first else { return nil }
+        guard let requestLine = lines.first else { return .invalid }
         let parts = requestLine.split(separator: " ")
-        guard parts.count >= 2 else { return nil }
+        guard parts.count >= 2 else { return .invalid }
 
         let method = String(parts[0]).uppercased()
         let rawTarget = String(parts[1])
@@ -205,11 +235,20 @@ final class LocalSyncServer: @unchecked Sendable {
             headers[key] = val
         }
 
+        let contentLength: Int
+        if let rawLength = headers["content-length"] {
+            guard let parsed = Int(rawLength), parsed >= 0 else { return .invalid }
+            if parsed > maxRequestBytes { return .tooLarge }
+            contentLength = parsed
+        } else {
+            contentLength = 0
+        }
+
         let bodyStart = headerEnd.upperBound
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-        guard data.count - bodyStart >= contentLength else { return nil }
+        if bodyStart + contentLength > maxRequestBytes { return .tooLarge }
+        guard data.count - bodyStart >= contentLength else { return .incomplete }
         let body = data[bodyStart..<(bodyStart + contentLength)]
-        return ParsedRequest(method: method, path: path, headers: headers, body: Data(body))
+        return .parsed(ParsedRequest(method: method, path: path, headers: headers, body: Data(body)))
     }
 
     static func route(
@@ -224,32 +263,37 @@ final class LocalSyncServer: @unchecked Sendable {
             return .error(401, "Unauthorized", message: "Missing or invalid bearer token")
         }
 
-        let cleanPath = path.removingPercentEncoding ?? path
-        if method == "GET" && cleanPath == "/api/ping" {
+        // Split on raw `/` first, then percent-decode each segment so `%2f` cannot alter segment boundaries.
+        let rawComponents = path.split(separator: "/").map(String.init)
+        let components = rawComponents.compactMap { $0.removingPercentEncoding }
+        guard components.count == rawComponents.count else {
+            return .error(400, "Bad Request", message: "Invalid percent-encoding in path")
+        }
+
+        if method == "GET" && components == ["api", "ping"] {
             return .json(PingResponse(ok: true, app: "Engram", version: 1))
         }
-        if method == "GET" && cleanPath == "/api/feeds" {
+        if method == "GET" && components == ["api", "feeds"] {
             let payload = await provider.fetchFeeds()
             return .json(payload)
         }
-        if method == "POST" && cleanPath == "/api/reads" {
+        if method == "POST" && components == ["api", "reads"] {
             guard let req = try? JSONDecoder().decode(ReadsRequest.self, from: body) else {
                 return .error(400, "Bad Request", message: "Expected JSON {\"keys\": [...]}")
             }
             let updated = await provider.markReads(req.keys)
             return .json(ReadsResponse(updated: updated))
         }
-        if method == "GET" && cleanPath == "/api/tomes" {
+        if method == "GET" && components == ["api", "tomes"] {
             let tomes = await provider.fetchTomes()
             return .json(tomes)
         }
-        if method == "GET" && cleanPath == "/api/articles" {
+        if method == "GET" && components == ["api", "articles"] {
             let articles = await provider.fetchArticles()
             return .json(articles)
         }
 
         // /api/articles/<id>/markdown
-        let components = cleanPath.split(separator: "/").map(String.init)
         if method == "GET", components.count == 4, components[0] == "api", components[1] == "articles", components[3] == "markdown" {
             let articleID = components[2]
             guard isSafeSegment(articleID), let md = await provider.fetchMarkdown(articleID) else {

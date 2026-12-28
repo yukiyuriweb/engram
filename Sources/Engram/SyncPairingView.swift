@@ -8,8 +8,10 @@ struct SyncPairingSheet: View {
     @State private var hostInput: String = LocalSyncServer.detectTailscaleIPv4() ?? "127.0.0.1"
 
     private var pairingURL: String {
-        LocalSyncServer.pairingURLString(
-            host: hostInput.trimmingCharacters(in: .whitespacesAndNewlines),
+        let host = hostInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else { return "" }
+        return LocalSyncServer.pairingURLString(
+            host: host,
             port: LocalSyncServer.defaultPort,
             token: store.syncServerToken
         )

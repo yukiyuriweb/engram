@@ -101,6 +101,50 @@ final class LocalSyncServerTests: XCTestCase {
             expectedToken: "secret-token", provider: provider
         )
         XCTAssertEqual(traversal.status, 404)
+
+        let mdResp = await LocalSyncServer.route(
+            method: "GET", path: "/api/articles/abcd1234/markdown", headers: headers, body: Data(),
+            expectedToken: "secret-token", provider: provider
+        )
+        XCTAssertEqual(mdResp.status, 200)
+        XCTAssertEqual(String(data: mdResp.body, encoding: .utf8), "# Hello")
+
+        let badJSON = await LocalSyncServer.route(
+            method: "POST", path: "/api/reads", headers: headers, body: Data("not-json".utf8),
+            expectedToken: "secret-token", provider: provider
+        )
+        XCTAssertEqual(badJSON.status, 400)
+    }
+
+    func testParseHTTPRequestValidatesContentLength() {
+        let neg = Data("POST /api/reads HTTP/1.1\r\nContent-Length: -1\r\n\r\n".utf8)
+        if case .invalid = LocalSyncServer.parseHTTPRequest(from: neg) {} else {
+            XCTFail("Expected .invalid for negative Content-Length")
+        }
+
+        let nonNum = Data("POST /api/reads HTTP/1.1\r\nContent-Length: abc\r\n\r\n".utf8)
+        if case .invalid = LocalSyncServer.parseHTTPRequest(from: nonNum) {} else {
+            XCTFail("Expected .invalid for non-numeric Content-Length")
+        }
+
+        let huge = Data("POST /api/reads HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n".utf8)
+        if case .tooLarge = LocalSyncServer.parseHTTPRequest(from: huge) {} else {
+            XCTFail("Expected .tooLarge for oversized Content-Length")
+        }
+
+        let partial = Data("POST /api/reads HTTP/1.1\r\nContent-Length: 10\r\n\r\nabc".utf8)
+        if case .incomplete = LocalSyncServer.parseHTTPRequest(from: partial) {} else {
+            XCTFail("Expected .incomplete for truncated body")
+        }
+
+        let valid = Data("GET /api/ping?foo=1 HTTP/1.1\r\nAuthorization: Bearer tok\r\n\r\n".utf8)
+        if case .parsed(let req) = LocalSyncServer.parseHTTPRequest(from: valid) {
+            XCTAssertEqual(req.method, "GET")
+            XCTAssertEqual(req.path, "/api/ping")
+            XCTAssertEqual(req.headers["authorization"], "Bearer tok")
+        } else {
+            XCTFail("Expected .parsed for valid request")
+        }
     }
 
     func testPairingURLAndQRGeneration() {
