@@ -130,6 +130,9 @@ async function fetchJSON<T>(target: PairingConfig, path: string): Promise<T> {
   return (await resp.json()) as T;
 }
 
+/** The Mac was reached but refused one request, so requests for other articles can still succeed. */
+class HTTPStatusError extends Error {}
+
 async function fetchArticleHTML(target: PairingConfig, id: string): Promise<string> {
   const controller = new AbortController();
   // Unlike fetchWithTimeout, keep the timer running until the whole body has arrived.
@@ -139,7 +142,7 @@ async function fetchArticleHTML(target: PairingConfig, id: string): Promise<stri
       headers: { Authorization: `Bearer ${target.token}` },
       signal: controller.signal,
     });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    if (!resp.ok) throw new HTTPStatusError(`HTTP ${resp.status}`);
     return await resp.text();
   } finally {
     clearTimeout(timer);
@@ -292,7 +295,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       try {
         const ids = new Set(next.tomes.find((t) => t.isReadLater)?.articleIDs);
         for (const article of next.articles) {
-          if (ids.has(article.id) && !hasCachedArticle(cacheName(article))) await loadArticleHTML(article);
+          if (!ids.has(article.id) || hasCachedArticle(cacheName(article))) continue;
+          try {
+            await loadArticleHTML(article);
+          } catch (error) {
+            // Skip an article that was just deleted on the Mac, but stop when the Mac is out of reach.
+            if (!(error instanceof HTTPStatusError)) throw error;
+          }
         }
       } catch {
         // The Mac went out of reach; the next sync continues from here.

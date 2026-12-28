@@ -16,7 +16,7 @@ enum StandaloneArticleHTML {
 
     /// Identifies the content of an article. Unlike `saved`, it changes when the article is re-fetched.
     static func revision(metadata: ArticleMetadata, body: String) -> String {
-        let source = [metadata.title, metadata.url, metadata.author.joined(separator: ","), metadata.published ?? "", body]
+        let source = [metadata.title, metadata.url, metadata.author.joined(separator: ","), metadata.site ?? "", metadata.published ?? "", body]
             .joined(separator: "\u{0}")
         let digest = SHA256.hash(data: Data(source.utf8))
         return "\(formatVersion)-" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
@@ -42,7 +42,8 @@ enum StandaloneArticleHTML {
         if html.contains("class=\"engram-mermaid\"") {
             head.append(script("mermaid/mermaid.min.js", resourcesURL: resourcesURL))
         }
-        if html.contains("<pre>") {
+        // Code blocks start a line; the `<pre>` inside a Mermaid block does not, and needs no highlighting.
+        if html.contains("\n<pre>") {
             head.append(stylesheet("hljs/github.min.css", media: "(prefers-color-scheme: light)", resourcesURL: resourcesURL))
             head.append(stylesheet("hljs/github-dark.min.css", media: "(prefers-color-scheme: dark)", resourcesURL: resourcesURL))
             head.append(script("hljs/highlight.min.js", resourcesURL: resourcesURL))

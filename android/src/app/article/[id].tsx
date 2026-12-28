@@ -28,20 +28,18 @@ export default function ArticleScreen() {
     return () => { active = false; };
   }, [article, attempt, loadArticleHTML]);
 
-  const openOriginal = () => {
-    if (article && /^https?:/i.test(article.url)) void Linking.openURL(article.url).catch(() => undefined);
-  };
+  const originalURL = article && /^https?:/i.test(article.url) ? article.url : null;
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
       <Stack.Screen
         options={{
           title: article?.site ?? '',
-          headerRight: () => (
-            <Pressable accessibilityLabel="元の記事をブラウザで開く" hitSlop={12} onPress={openOriginal}>
+          headerRight: originalURL ? () => (
+            <Pressable accessibilityLabel="元の記事をブラウザで開く" hitSlop={12} onPress={() => void Linking.openURL(originalURL).catch(() => undefined)}>
               <Ionicons name="open-outline" size={22} color={typeof colors.text === 'string' ? colors.text : undefined} />
             </Pressable>
-          ),
+          ) : undefined,
         }}
       />
       {!article ? (
