@@ -4,7 +4,8 @@ import SwiftUI
 final class EngramAppDelegate: NSObject, NSApplicationDelegate {
     weak var store: EngramStore?
     private var menuBar: MenuBarController?
-    private weak var mainWindow: NSWindow?
+    private var mainWindow: NSWindow?
+    private var openWindowAction: (() -> Void)?
     private var closeObserver: NSObjectProtocol?
     private var keyMonitor: Any?
 
@@ -139,8 +140,11 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    func attach(window: NSWindow?, store: EngramStore) {
+    func attach(window: NSWindow?, store: EngramStore, openWindow: (() -> Void)? = nil) {
         self.store = store
+        if let openWindow {
+            openWindowAction = openWindow
+        }
         if let window, mainWindow !== window {
             mainWindow = window
             store.undoManager = window.undoManager
@@ -173,28 +177,36 @@ final class EngramAppDelegate: NSObject, NSApplicationDelegate {
     func openMainWindow() {
         NSApp.setActivationPolicy(.regular)
         if let window = mainWindow ?? NSApp.windows.first(where: { $0.canBecomeMain }) {
+            if window.isMiniaturized {
+                window.deminiaturize(nil)
+            }
             window.makeKeyAndOrderFront(nil)
+        } else {
+            openWindowAction?()
         }
         NSApp.activate(ignoringOtherApps: true)
     }
 }
 
 private struct WindowAccessor: NSViewRepresentable {
-    let onWindow: (NSWindow) -> Void
+    @Environment(\.openWindow) private var openWindow
+    let onWindow: (NSWindow, @escaping () -> Void) -> Void
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
+        let open = { openWindow(id: "main") }
         DispatchQueue.main.async {
             if let window = view.window {
-                onWindow(window)
+                onWindow(window, open)
             }
         }
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
+        let open = { openWindow(id: "main") }
         if let window = nsView.window {
-            onWindow(window)
+            onWindow(window, open)
         }
     }
 }
@@ -205,11 +217,11 @@ struct EngramApp: App {
     @StateObject private var store = EngramStore()
 
     var body: some Scene {
-        WindowGroup("Engram") {
+        Window("Engram", id: "main") {
             ContentView(store: store)
                 .frame(minWidth: 960, minHeight: 620)
-                .background(WindowAccessor { window in
-                    appDelegate.attach(window: window, store: store)
+                .background(WindowAccessor { window, open in
+                    appDelegate.attach(window: window, store: store, openWindow: open)
                 })
                 .onAppear {
                     appDelegate.attach(window: nil, store: store)
