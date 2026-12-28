@@ -1436,7 +1436,16 @@ private struct ScrollPastReadObserver: NSViewRepresentable {
                     self?.handleDidLiveScroll()
                 }
             }
-            observers = [start, didScroll]
+            let end = NotificationCenter.default.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification,
+                object: scroll,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.liveScrollStartRow = nil
+                }
+            }
+            observers = [start, didScroll, end]
         }
 
         func resetScrollTracking() {
@@ -1468,6 +1477,7 @@ private struct ScrollPastReadObserver: NSViewRepresentable {
             guard let table = tableView,
                   let scroll = scrollView,
                   let start = liveScrollStartRow,
+                  table.numberOfRows == articles.count,
                   start < articles.count
             else { return }
             let first = min(firstVisibleRow(in: table, scrollView: scroll), articles.count)

@@ -18,6 +18,7 @@ export default function ArticlesScreen() {
     articles,
     keptReadKeys,
     pendingReadCount,
+    syncedAt,
     isSyncing,
     lastError,
     syncNow,
@@ -61,6 +62,10 @@ export default function ArticlesScreen() {
       scrollSettleTimerRef.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    resetScrollTracking();
+  }, [syncedAt, resetScrollTracking]);
 
   useEffect(() => {
     return () => {
@@ -153,14 +158,6 @@ export default function ArticlesScreen() {
       refreshControl={<RefreshControl refreshing={isSyncing} onRefresh={handleRefresh} />}
       onScrollBeginDrag={() => {
         scrollStartIndexRef.current = currentFirstIndexRef.current;
-      }}
-      onScrollEndDrag={(event) => {
-        if ((event.nativeEvent.velocity?.y ?? 0) === 0) {
-          scrollStartIndexRef.current = null;
-        }
-      }}
-      onMomentumScrollEnd={() => {
-        scrollStartIndexRef.current = null;
       }}
       viewabilityConfig={viewabilityConfig}
       onViewableItemsChanged={onViewableItemsChanged}
