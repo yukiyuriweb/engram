@@ -233,6 +233,23 @@ final class TomeAndRenderTests: XCTestCase {
         XCTAssertEqual(escapedStar, #"\tau^* = A^*"#)
     }
 
+    func testLatexBracketMathDelimiters() {
+        let md = #"""
+        Inline \(P_0 = \frac{D_1}{r - g}\) formula.
+
+        \[
+        P_0=\frac{EPS_1}{r}
+        \]
+
+        \[x^2 + 1\]
+        """#
+        let html = MarkdownHTMLRenderer.renderBody(md)
+        XCTAssertTrue(html.contains("class=\"engram-math-inline\""))
+        XCTAssertTrue(html.contains(#"data-tex="P_0 = \frac{D_1}{r - g}""#))
+        XCTAssertTrue(html.contains(#"data-tex="P_0=\frac{EPS_1}{r}""#))
+        XCTAssertTrue(html.contains(#"data-tex="x^2 + 1""#))
+    }
+
     func testTableRowPreservesEscapedPipes() {
         let row = #"$C_1$ | **Range** | $\|v_s\| < z_{\mathrm{tr}}$"#
         let cells = MarkdownHTMLRenderer.parseTableRow("| " + row + " |")
