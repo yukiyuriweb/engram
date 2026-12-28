@@ -39,7 +39,11 @@ final class EngramStore: ObservableObject {
     @Published private(set) var feedArticles: [FeedArticle] = []
     @Published private(set) var feedErrors: [String: String] = [:]
     @Published private(set) var isRefreshingFeeds = false
-    @Published var feedUnreadOnly = false
+    @Published var feedUnreadOnly: Bool = UserDefaults.standard.object(forKey: "feedUnreadOnly") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(feedUnreadOnly, forKey: "feedUnreadOnly")
+        }
+    }
     /// Feed articles are kept newest-first internally; default to displaying oldest-first to match Fount.
     @Published var articlesOldestFirst: Bool = UserDefaults.standard.object(forKey: "articlesOldestFirst") as? Bool ?? true {
         didSet {
