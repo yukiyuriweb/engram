@@ -45,4 +45,20 @@ final class LocalFolderTests: XCTestCase {
         XCTAssertFalse(bundle.body.contains("title:"))
         XCTAssertTrue(bundle.body.contains("Body text."))
     }
+
+    func testRelativeAssetsPreserveAssetsPrefix() {
+        let localHTML = MarkdownHTMLRenderer.renderBody(
+            "![Chart](assets/2026-12-28/02.svg)",
+            articleID: "folder-abc",
+            allowRelativeAssets: true
+        )
+        XCTAssertTrue(localHTML.contains("engram-asset://folder-abc/assets/2026-12-28/02.svg"))
+
+        let savedHTML = MarkdownHTMLRenderer.renderBody(
+            "![Chart](assets/photo.png)",
+            articleID: "saved-abc",
+            allowRelativeAssets: false
+        )
+        XCTAssertTrue(savedHTML.contains("engram-asset://saved-abc/photo.png"))
+    }
 }

@@ -864,6 +864,21 @@ enum MarkdownHTMLRenderer {
 
     private static func resolveImageURL(_ raw: String, articleID: String, allowRelativeAssets: Bool = false) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if allowRelativeAssets {
+            // For local folder Markdown files, `assetsDirectory` is the Markdown file's parent directory,
+            // so relative paths (including `assets/...`) must keep their full path intact.
+            if !trimmed.isEmpty,
+               !trimmed.contains("://"),
+               !trimmed.hasPrefix("//"),
+               !trimmed.hasPrefix("/"),
+               !trimmed.hasPrefix("data:"),
+               !trimmed.hasPrefix("#")
+            {
+                let cleaned = trimmed.hasPrefix("./") ? String(trimmed.dropFirst(2)) : trimmed
+                return "\(assetScheme)://\(articleID)/\(cleaned)"
+            }
+            return sanitizeURL(trimmed) ?? ""
+        }
         if trimmed.hasPrefix("./assets/") {
             let fileName = String(trimmed.dropFirst("./assets/".count))
             return "\(assetScheme)://\(articleID)/\(fileName)"
@@ -871,17 +886,6 @@ enum MarkdownHTMLRenderer {
         if trimmed.hasPrefix("assets/") {
             let fileName = String(trimmed.dropFirst("assets/".count))
             return "\(assetScheme)://\(articleID)/\(fileName)"
-        }
-        if allowRelativeAssets,
-           !trimmed.isEmpty,
-           !trimmed.contains("://"),
-           !trimmed.hasPrefix("//"),
-           !trimmed.hasPrefix("/"),
-           !trimmed.hasPrefix("data:"),
-           !trimmed.hasPrefix("#")
-        {
-            let cleaned = trimmed.hasPrefix("./") ? String(trimmed.dropFirst(2)) : trimmed
-            return "\(assetScheme)://\(articleID)/\(cleaned)"
         }
         return sanitizeURL(trimmed) ?? ""
     }
