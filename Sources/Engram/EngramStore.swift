@@ -88,6 +88,7 @@ final class EngramStore: ObservableObject {
     @Published var blockAds: Bool = ContentBlocker.shared.isEnabled {
         didSet {
             ContentBlocker.shared.isEnabled = blockAds
+            onBlockAdsChanged?()
         }
     }
     @Published var articleOnlyEnabled: Bool = ArticleOnly.isEnabled
@@ -115,6 +116,7 @@ final class EngramStore: ObservableObject {
     var onShowAddToTome: (() -> Void)?
     var onSaveCurrentFeedArticleToReadLater: (() -> Void)?
     var onToggleArticleOnly: (() -> Void)?
+    var onBlockAdsChanged: (() -> Void)?
     var isEditingTextInWebView: (() -> Bool)?
 
     private let extractor = ArticleExtractor()
@@ -602,7 +604,12 @@ final class EngramStore: ObservableObject {
                     latest[a.feed] = a.date
                 }
             }
-            list.sort { latest[$0.url, default: .distantPast] < latest[$1.url, default: .distantPast] }
+            list.sort {
+                let da = latest[$0.url, default: .distantPast]
+                let db = latest[$1.url, default: .distantPast]
+                if da != db { return da < db }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
         }
         if feedSortDescending {
             list.reverse()

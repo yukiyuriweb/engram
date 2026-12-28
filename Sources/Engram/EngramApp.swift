@@ -356,7 +356,16 @@ private struct EngramCommands: Commands {
                 }
             }
             .keyboardShortcut("k", modifiers: .command)
-            .disabled(!isFeedScope || store.visibleFeedArticles.isEmpty)
+            .disabled({
+                switch store.sidebarSelection {
+                case .feed(let url):
+                    return store.unreadCount(forFeed: url) == 0
+                case .allFeeds:
+                    return store.totalFeedUnread == 0
+                default:
+                    return true
+                }
+            }())
 
             Divider()
 

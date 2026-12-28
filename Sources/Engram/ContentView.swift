@@ -20,7 +20,6 @@ struct ContentView: View {
     @State private var pickingTomeForArticle: SavedArticleBundle?
     @State private var pickingTomeForFeedArticle: FeedArticle?
     @State private var deletingArticle: SavedArticleBundle?
-    @State private var articleOnlyEnabled = ArticleOnly.isEnabled
 
     var body: some View {
         NavigationSplitView {
@@ -272,8 +271,16 @@ struct ContentView: View {
         }
         store.onToggleArticleOnly = {
             FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
-            articleOnlyEnabled = ArticleOnly.isEnabled
             store.articleOnlyEnabled = ArticleOnly.isEnabled
+        }
+        store.onBlockAdsChanged = {
+            guard let webView = feedWebHolder.webView else { return }
+            Task { @MainActor in
+                await ContentBlocker.shared.apply(to: webView.configuration.userContentController)
+                if webView.url != nil {
+                    webView.reload()
+                }
+            }
         }
         store.isEditingTextInWebView = {
             feedWebHolder.isEditingText
@@ -644,15 +651,14 @@ struct ContentView: View {
 
                             Button {
                                 FeedWebView.toggleArticleOnly(on: feedWebHolder.webView)
-                                articleOnlyEnabled = ArticleOnly.isEnabled
                                 store.articleOnlyEnabled = ArticleOnly.isEnabled
                             } label: {
                                 Label(
                                     String(localized: "Article Only"),
-                                    systemImage: articleOnlyEnabled ? "doc.plaintext.fill" : "doc.plaintext"
+                                    systemImage: store.articleOnlyEnabled ? "doc.plaintext.fill" : "doc.plaintext"
                                 )
                             }
-                            .help(articleOnlyEnabled ? String(localized: "Show Full Page (⇧⌘R)") : String(localized: "Article Only (⇧⌘R)"))
+                            .help(store.articleOnlyEnabled ? String(localized: "Show Full Page (⇧⌘R)") : String(localized: "Article Only (⇧⌘R)"))
 
                             Button {
                                 if let url = URL(string: feedArticle.link) {
