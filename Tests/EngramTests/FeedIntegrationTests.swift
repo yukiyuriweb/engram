@@ -229,4 +229,67 @@ final class FeedIntegrationTests: XCTestCase {
         store.markFeedArticleReadOnLeave(keyB)
         XCTAssertNil(store.feedArticles.first(where: { $0.key == keyB })?.readAt)
     }
+
+    @MainActor
+    func testFeedArticlesSortByAddedAtAndAppendBackdatedEntries() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EngramFeedTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let stateStore = ReadingStateStore(fileURL: dir.appendingPathComponent("state.json"))
+        let store = EngramStore(rootURL: dir, readingState: stateStore)
+        let prevOldestFirst = store.articlesOldestFirst
+        defer { store.articlesOldestFirst = prevOldestFirst }
+        store.articlesOldestFirst = true
+        store.sidebarSelection = .allFeeds
+
+        let feedURL = "https://example.com/feed.xml"
+        let t1 = Date(timeIntervalSince1970: 1_700_000_000)
+        let t2 = t1.addingTimeInterval(3600)
+        let t3 = t2.addingTimeInterval(3600)
+
+        // Initial fetch: two items share addedAt = t2, so they stay ordered by published date.
+        store.mergeFeed(
+            ParsedFeed(
+                title: "Example",
+                siteURL: "https://example.com",
+                items: [
+                    ParsedItem(id: "new", title: "New", link: "https://example.com/new", date: t2),
+                    ParsedItem(id: "old", title: "Old", link: "https://example.com/old", date: t1),
+                ]
+            ),
+            into: feedURL,
+            addedAt: t2
+        )
+        XCTAssertEqual(store.visibleFeedArticles.map(\.id), ["old", "new"])
+
+        // Later fetch discovers a backdated item (published before t1) and updates an existing item.
+        store.mergeFeed(
+            ParsedFeed(
+                title: "Example",
+                siteURL: "https://example.com",
+                items: [
+                    ParsedItem(id: "new", title: "New (updated)", link: "https://example.com/new", date: t2),
+                    ParsedItem(id: "old", title: "Old", link: "https://example.com/old", date: t1),
+                    ParsedItem(id: "backdated", title: "Backdated", link: "https://example.com/back", date: t1.addingTimeInterval(-86_400)),
+                ]
+            ),
+            into: feedURL,
+            addedAt: t3
+        )
+        XCTAssertEqual(store.visibleFeedArticles.map(\.id), ["old", "new", "backdated"])
+        XCTAssertEqual(store.feedArticles.first(where: { $0.id == "new" })?.addedAt, t2)
+        XCTAssertEqual(store.feedArticles.first(where: { $0.id == "backdated" })?.addedAt, t3)
+
+        // Legacy JSON without `addedAt` decodes cleanly and falls back to `date`.
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacyJSON = """
+        {"id":"legacy","feed":"https://example.com/feed.xml","title":"Legacy","link":"https://example.com/l","date":"2026-12-28T00:00:00Z"}
+        """
+        let legacy = try decoder.decode(FeedArticle.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.addedAt)
+        XCTAssertEqual(legacy.sortDate, legacy.date)
+    }
 }
