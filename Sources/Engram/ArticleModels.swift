@@ -314,9 +314,9 @@ enum MarkdownStructureInspector {
                     let next = afterClose < end ? s[afterClose] : nil
                     if !InlineMathRule.isPlainCurrency(s[contentStart..<close], followedBy: next) {
                         count += 1
+                        i = s.index(after: close)
+                        continue
                     }
-                    i = s.index(after: close)
-                    continue
                 }
                 i = contentStart
                 continue

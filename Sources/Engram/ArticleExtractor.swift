@@ -337,7 +337,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           range.setEnd(root, root.childNodes.length);
           const rest = range.cloneContents();
           for (const el of rest.querySelectorAll("script, style, noscript, template")) el.remove();
-          const lastImage = Array.from(root.querySelectorAll("img")).pop();
+          const lastImage = Array.from(root.querySelectorAll("img")).filter((img) => !isChrome(img)).pop();
           const imageFollows = lastImage
             && (lastHeading.compareDocumentPosition(lastImage) & Node.DOCUMENT_POSITION_FOLLOWING)
             && !lastHeading.contains(lastImage);

@@ -173,6 +173,10 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(MarkdownStructureInspector.inspect("Between $5,$6 and $7.").math, 0)
         XCTAssertEqual(MarkdownStructureInspector.inspect("Between $100$200.").math, 0)
 
+        // A price's "closing" `$` may open real math, as the renderer already assumes.
+        XCTAssertEqual(MarkdownStructureInspector.inspect("Between $5,$6$.").math, 1)
+        XCTAssertTrue(MarkdownHTMLRenderer.renderInline("Between $5,$6$.").contains("data-tex=\"6\""))
+
         XCTAssertTrue(MarkdownHTMLRenderer.renderInline("At $0.5$ on the axis.").contains("data-tex=\"0.5\""))
         XCTAssertFalse(MarkdownHTMLRenderer.renderInline("Between $5,$6 and $7.").contains("data-tex="))
     }
