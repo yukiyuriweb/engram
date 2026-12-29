@@ -95,6 +95,13 @@ final class TranslationTests: XCTestCase {
         XCTAssertTrue(result.metadata.missing.contains("code_block: 1"))
     }
 
+    func testTokenMovedIntoSentenceIsStillRestored() async throws {
+        let article = try save(id: "1111aaaa", title: "Hello", body: "Text.\n\n```swift\nlet x = 1\n```")
+        let result = try await ArticleTranslator.translate(article) { _ in "# こんにちは\n\n本文 ⟦BLOCK-0⟧" }
+        XCTAssertTrue(result.body.contains("\n\n```swift\nlet x = 1\n```"))
+        XCTAssertEqual(result.metadata.conversion, .ok)
+    }
+
     func testEmptyResponseThrows() async throws {
         let article = try save(id: "1111aaaa", title: "Hello", body: "Text.")
         do {
@@ -106,6 +113,7 @@ final class TranslationTests: XCTestCase {
     func testTranslationBundleIsSelfContainedAndLeavesOriginalAlone() async throws {
         let image = Data([1, 2, 3])
         let article = try save(id: "1111aaaa", title: "Hello", body: "![a](./assets/01.png)", assets: [("01.png", image)])
+        try FileManager.default.createDirectory(at: article.assetsURL.appendingPathComponent("sub"), withIntermediateDirectories: true)
         let before = try Data(contentsOf: article.fileURL)
         let result = try await ArticleTranslator.translate(article) { Self.document(in: $0) }
         let saved = try ArticleBundleStore.saveTranslation(metadata: result.metadata, body: result.body, of: article, root: tempRoot)
@@ -113,6 +121,7 @@ final class TranslationTests: XCTestCase {
         XCTAssertNotEqual(saved.folderURL, article.folderURL)
         XCTAssertEqual(try Data(contentsOf: saved.assetsURL.appendingPathComponent("01.png")), image)
         XCTAssertEqual(try Data(contentsOf: article.fileURL), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.assetsURL.appendingPathComponent("sub").path))
         let loaded = try ArticleBundleStore.load(fileURL: saved.fileURL)
         XCTAssertEqual(loaded.metadata.translationOf, "1111aaaa")
         XCTAssertEqual(loaded.metadata.language, "ja")

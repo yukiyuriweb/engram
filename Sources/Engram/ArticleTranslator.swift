@@ -95,7 +95,7 @@ enum ArticleTranslator {
         var last = ""
         for _ in 0..<2 {
             last = clean(try await run(prompt(for: chunk)))
-            if !last.isEmpty, tokens(in: last) == expected { return last }
+            if !last.isEmpty, tokens(in: last) == expected, standaloneTokens(in: last) == expected { return last }
         }
         // Losing a block is reported through `missing`; losing the whole chunk is an error.
         guard !last.isEmpty else {
@@ -135,6 +135,12 @@ enum ArticleTranslator {
 
     private static func tokens(in text: String) -> [String] {
         text.matches(of: #/⟦BLOCK-\d+⟧/#).map { String($0.output) }
+    }
+
+    private static func standaloneTokens(in text: String) -> [String] {
+        text.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { $0.wholeMatch(of: #/⟦BLOCK-\d+⟧/#) != nil }
     }
 
     /// Replaces fenced code and multi-line `$$` math with one token line each.
@@ -189,7 +195,11 @@ enum ArticleTranslator {
                let index = Int(match.output.1), blocks.indices.contains(index) {
                 return blocks[index]
             }
-            return line
+            // The model moved a token into a sentence: give the block its own paragraph again.
+            return line.replacing(#/⟦BLOCK-(\d+)⟧/#) { match in
+                guard let index = Int(match.output.1), blocks.indices.contains(index) else { return String(match.output.0) }
+                return "\n\n\(blocks[index])\n\n"
+            }
         }.joined(separator: "\n")
     }
 
@@ -255,17 +265,29 @@ enum AgyCommand {
         ]
         process.currentDirectoryURL = workspace
         process.standardInput = FileHandle.nullDevice
-        process.standardOutput = try FileHandle(forWritingTo: outURL)
-        process.standardError = try FileHandle(forWritingTo: errURL)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            process.terminationHandler = { _ in continuation.resume() }
-            do {
-                try process.run()
-            } catch {
-                process.terminationHandler = nil
-                continuation.resume(throwing: error)
+        let outHandle = try FileHandle(forWritingTo: outURL)
+        defer { try? outHandle.close() }
+        let errHandle = try FileHandle(forWritingTo: errURL)
+        defer { try? errHandle.close() }
+        process.standardOutput = outHandle
+        process.standardError = errHandle
+
+        // When one chunk fails, the task group cancels the others; stop their processes too.
+        try Task.checkCancellation()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                process.terminationHandler = { _ in continuation.resume() }
+                do {
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: error)
+                }
             }
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
+        try Task.checkCancellation()
 
         let output = try? JSONDecoder().decode(Output.self, from: Data(contentsOf: outURL))
         guard process.terminationStatus == 0, let output, output.status == "SUCCESS", let response = output.response else {

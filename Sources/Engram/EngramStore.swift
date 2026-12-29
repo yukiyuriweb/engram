@@ -615,6 +615,11 @@ final class EngramStore: ObservableObject {
     /// Adds an article and its Japanese translation to a Tome, translating first when none exists yet.
     func addWithTranslation(article: SavedArticleBundle, to tome: Tome) {
         add(article: article, to: tome)
+        addTranslation(of: article, to: tome)
+    }
+
+    /// Lists the translation of an article that is already in the Tome, translating first when none exists yet.
+    private func addTranslation(of article: SavedArticleBundle, to tome: Tome) {
         if let existing = translation(of: article), let current = tomes.first(where: { $0.id == tome.id }) {
             add(article: existing, to: current, after: article.id)
         } else {
@@ -641,7 +646,8 @@ final class EngramStore: ObservableObject {
                 }.value
                 upsert(bundle)
                 for tome in tomes where tome.entries.contains(where: { $0.articleID == article.id }) {
-                    add(article: bundle, to: tome, after: article.id)
+                    // Not a direct user action, so keep it out of the undo stack.
+                    add(article: bundle, to: tome, after: article.id, registerUndo: false)
                 }
                 statusMessage = bundle.metadata.conversion == .ok
                     ? String(localized: "Translated “\(article.metadata.title)”.")
@@ -1217,7 +1223,7 @@ final class EngramStore: ObservableObject {
                     ? String(localized: "Saved cleanly.")
                     : String(localized: "Saved with missing structures.")
                 if withTranslation, let targetTome {
-                    addWithTranslation(article: bundle, to: targetTome)
+                    addTranslation(of: bundle, to: targetTome)
                 }
             } catch {
                 if selectedFeedArticleKey == article.key {

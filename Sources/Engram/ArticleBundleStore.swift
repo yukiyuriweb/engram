@@ -104,7 +104,8 @@ enum ArticleBundleStore {
         let fm = FileManager.default
         var assets: [(fileName: String, data: Data)] = []
         if fm.fileExists(atPath: original.assetsURL.path) {
-            for url in try fm.contentsOfDirectory(at: original.assetsURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for url in try fm.contentsOfDirectory(at: original.assetsURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+            where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
                 assets.append((url.lastPathComponent, try Data(contentsOf: url)))
             }
         }
