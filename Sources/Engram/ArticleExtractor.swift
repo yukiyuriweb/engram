@@ -208,7 +208,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         // plain Markdown links using their `data-content` URL.
         const restoredIframes = [];
         const tweetLinks = [];
-        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/'], iframe[src*='qiita.com/embed-contents/']")) {
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/']:not([src*='embed.zenn.studio/html']), iframe[src*='qiita.com/embed-contents/']")) {
           const encoded = iframe.getAttribute("data-content") || "";
           let targetURL = "";
           try { targetURL = decodeURIComponent(encoded).trim(); } catch {}
@@ -233,16 +233,16 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           try { source = decodeURIComponent(iframe.getAttribute("data-content") || ""); } catch {}
           const doc = new DOMParser().parseFromString(source, "text/html");
           for (const el of doc.querySelectorAll("style, script, noscript, template")) el.remove();
-          const blocks = "div, p, li, tr, h1, h2, h3, h4, h5, h6";
-          const lines = Array.from(doc.body.querySelectorAll(blocks))
-            .filter((el) => !el.querySelector(blocks))
-            .map((el) => Array.from(el.childNodes).map((n) => (n.textContent || "").replace(/\\s+/g, " ").trim()).filter(Boolean).join(" "))
-            .filter(Boolean);
-          if (lines.length === 0) {
-            const plain = (doc.body.textContent || "").replace(/\\s+/g, " ").trim();
-            if (!plain) continue;
-            lines.push(plain);
+          // Turn block boundaries into newlines and element boundaries into spaces, so no text is lost.
+          const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+          while (walker.nextNode()) walker.currentNode.data = walker.currentNode.data.replace(/\\s+/g, " ");
+          for (const el of doc.body.querySelectorAll("*")) {
+            const isBlock = el.matches("div, p, li, tr, br, h1, h2, h3, h4, h5, h6");
+            if (isBlock) el.before("\\n");
+            el.after(isBlock ? "\\n" : " ");
           }
+          const lines = doc.body.textContent.split("\\n").map((l) => l.replace(/\\s+/g, " ").trim()).filter(Boolean);
+          if (lines.length === 0) continue;
           // A paragraph with line breaks, because Defuddle drops short lists as navigation.
           const text = document.createElement("p");
           lines.forEach((line, index) => {
@@ -832,7 +832,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         let numeric = value.replacing(#/&#(?:[xX]([0-9A-Fa-f]{1,6})|([0-9]{1,7}));/#) { match in
             let code = match.1.flatMap { UInt32($0, radix: 16) } ?? match.2.flatMap { UInt32($0) }
             guard let code, code >= 0x20, let scalar = Unicode.Scalar(code) else { return String(match.0) }
-            return String(Character(scalar))
+            return code == 0x26 ? "&amp;" : String(Character(scalar))
         }
         return numeric
             .replacingOccurrences(of: "&quot;", with: "\"")

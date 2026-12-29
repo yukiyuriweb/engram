@@ -96,7 +96,7 @@ final class ExtractionScriptTests: XCTestCase {
             iframe("https://embed.zenn.studio/card", "https://example.com/zenn"),
             iframe("https://qiita.com/embed-contents/link-card", "https://example.com/qiita_card"),
             iframe("https://qiita.com/embed-contents/github-blob", "https://github.com/a/b/blob/main/c.md"),
-            iframe("https://embed.zenn.studio/html", "<div><div><b>300</b><span>made</span></div><div><b>0</b><span>left</span></div></div><style>.a{}</style>"),
+            iframe("https://embed.zenn.studio/html", "<div><div><b>300</b><span>made</span></div><div><b>0</b><span>left</span></div><span>orphan</span></div><style>.a{}</style>"),
             iframe("https://embed.zenn.studio/html", "<span>Plain</span> caption"),
         ].joined() + "<p>The end.</p>")
         let lines = result.content.components(separatedBy: "\n")
@@ -107,6 +107,7 @@ final class ExtractionScriptTests: XCTestCase {
         }
         XCTAssertTrue(result.content.contains("300 made"), result.content)
         XCTAssertTrue(result.content.contains("0 left"), result.content)
+        XCTAssertTrue(result.content.contains("orphan"), result.content)
         XCTAssertTrue(result.content.contains("Plain caption"), result.content)
         XCTAssertFalse(result.content.contains("<iframe"), result.content)
         XCTAssertEqual(result.counts.embeds, 2)
