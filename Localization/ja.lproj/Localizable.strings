@@ -219,4 +219,5 @@
 "Translation failed: %@" = "翻訳できませんでした: %@";
 "Couldn’t find the agy command." = "agy コマンドが見つかりません。";
 "the title was lost" = "タイトルが失われました";
+"Discarded the translation because the original was removed." = "原文が削除されたため、翻訳を破棄しました。";
 "empty response" = "応答が空でした";

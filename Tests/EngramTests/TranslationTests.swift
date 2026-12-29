@@ -102,6 +102,16 @@ final class TranslationTests: XCTestCase {
         XCTAssertEqual(result.metadata.conversion, .ok)
     }
 
+    func testLostTitleHeadingIsRetried() async throws {
+        actor Counter { var count = 0; func next() -> Int { count += 1; return count } }
+        let counter = Counter()
+        let article = try save(id: "1111aaaa", title: "Hello", body: "Text.")
+        let result = try await ArticleTranslator.translate(article) { _ in
+            await counter.next() == 1 ? "## こんにちは\n\n本文。" : "# こんにちは\n\n本文。"
+        }
+        XCTAssertEqual(result.metadata.title, "こんにちは")
+    }
+
     func testEmptyResponseThrows() async throws {
         let article = try save(id: "1111aaaa", title: "Hello", body: "Text.")
         do {

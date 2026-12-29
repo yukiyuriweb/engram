@@ -96,7 +96,10 @@ enum ArticleTranslator {
         var last = ""
         for _ in 0..<2 {
             last = clean(try await run(prompt(for: chunk)))
-            if !last.isEmpty, tokens(in: last) == expected, standaloneTokens(in: last) == expected { return last }
+            let keepsHeading = !chunk.hasPrefix("# ") || last.hasPrefix("# ")
+            if !last.isEmpty, keepsHeading, tokens(in: last) == expected, standaloneTokens(in: last) == expected {
+                return last
+            }
         }
         // Losing a block is reported through `missing`; losing the whole chunk is an error.
         guard !last.isEmpty else {
@@ -281,6 +284,8 @@ enum AgyCommand {
                 process.terminationHandler = { _ in continuation.resume() }
                 do {
                     try process.run()
+                    // Covers a cancellation that arrived before the process was running.
+                    if Task.isCancelled { process.terminate() }
                 } catch {
                     process.terminationHandler = nil
                     continuation.resume(throwing: error)

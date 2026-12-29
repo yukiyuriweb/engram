@@ -640,7 +640,10 @@ final class EngramStore: ObservableObject {
             do {
                 let result = try await ArticleTranslator.translate(article)
                 // The original may have been moved to the Trash in the meantime.
-                guard articles.contains(where: { $0.id == article.id }) else { return }
+                guard articles.contains(where: { $0.id == article.id }) else {
+                    statusMessage = String(localized: "Discarded the translation because the original was removed.")
+                    return
+                }
                 let bundle = try await Task.detached(priority: .utility) {
                     try ArticleBundleStore.saveTranslation(metadata: result.metadata, body: result.body, of: article, root: root)
                 }.value
