@@ -646,8 +646,9 @@ final class EngramStore: ObservableObject {
                 }.value
                 upsert(bundle)
                 for tome in tomes where tome.entries.contains(where: { $0.articleID == article.id }) {
-                    // Not a direct user action, so keep it out of the undo stack.
-                    add(article: bundle, to: tome, after: article.id, registerUndo: false)
+                    // Mirror the original's Tomes exactly, and keep this out of the undo stack
+                    // because it is not a direct user action.
+                    add(article: bundle, to: tome, after: article.id, keepInReadLater: true, registerUndo: false)
                 }
                 statusMessage = bundle.metadata.conversion == .ok
                     ? String(localized: "Translated “\(article.metadata.title)”.")
@@ -708,7 +709,13 @@ final class EngramStore: ObservableObject {
         }
     }
 
-    func add(article: SavedArticleBundle, to tome: Tome, after precedingID: String? = nil, registerUndo: Bool = true) {
+    func add(
+        article: SavedArticleBundle,
+        to tome: Tome,
+        after precedingID: String? = nil,
+        keepInReadLater: Bool = false,
+        registerUndo: Bool = true
+    ) {
         markLocalTomeWrite()
         guard let updated = try? TomeStore.append(article: article, to: tome, after: precedingID) else { return }
         let didAdd = updated.entries.count > tome.entries.count
@@ -717,7 +724,8 @@ final class EngramStore: ObservableObject {
 
         // When moving an article into a specific Tome, remove it from Read Later automatically.
         var removedFromReadLater: Tome?
-        if !tome.isReadLater,
+        if !keepInReadLater,
+           !tome.isReadLater,
            let readLater = readLaterTome,
            readLater.entries.contains(where: { $0.articleID == article.id }),
            let updatedRL = try? TomeStore.remove(articleID: article.id, from: readLater) {

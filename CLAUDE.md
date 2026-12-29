@@ -27,7 +27,7 @@ Engram is a lightweight native macOS app (SwiftUI + AppKit/WebKit, no external S
 
 ## Translation
 
-- `AgyCommand` runs `agy -p` in an empty temporary directory with file, command, and MCP tools denied through `--settings`, because article text is untrusted. Never add `--dangerously-skip-permissions`.
+- `AgyCommand` runs `agy -p` in an empty temporary directory with file, command, and MCP tools denied through `--settings`, because article text is untrusted. `search_web` ignores deny rules (checked 2026-12-29), so never put anything but the article in the prompt. Never add `--dangerously-skip-permissions`.
 - Fenced code and `$$` blocks are swapped for `⟦BLOCK-n⟧` tokens before translation and restored verbatim.
 
 ## Architecture notes

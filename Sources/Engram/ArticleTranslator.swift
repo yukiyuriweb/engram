@@ -67,7 +67,8 @@ enum ArticleTranslator {
             guard let first = lines.first, first.hasPrefix("# ") else {
                 throw TranslationError.failed(String(localized: "the title was lost"))
             }
-            translatedTitle = first.dropFirst(2).trimmingCharacters(in: .whitespaces)
+            let candidate = first.dropFirst(2).trimmingCharacters(in: .whitespaces)
+            if !candidate.isEmpty { translatedTitle = candidate }
             body = lines.count > 1 ? lines[1].trimmingCharacters(in: .newlines) : ""
         }
 
@@ -222,7 +223,8 @@ enum ArticleTranslator {
 /// Runs the Antigravity CLI (`agy -p`) as a plain text model.
 enum AgyCommand {
     /// Article text is untrusted, so file, command, and MCP tools are denied for these runs
-    /// regardless of what the user's own agy settings allow.
+    /// regardless of what the user's own agy settings allow. `search_web` ignores deny rules, so an injected
+    /// instruction could still send article text as a search query, but nothing else is readable.
     private static let settings = """
         {"toolPermission":"strict","allowNonWorkspaceAccess":false,"permissions":{"allow":[],"ask":[],\
         "deny":["command(*)","read_file(*)","write_file(*)","edit_file(*)","read_url(*)","mcp(*)"]}}
