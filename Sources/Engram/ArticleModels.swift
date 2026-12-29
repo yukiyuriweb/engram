@@ -337,6 +337,9 @@ struct ArticleMetadata: Codable, Sendable, Equatable {
     var saved: Date
     var conversion: ConversionStatus
     var missing: [String]
+    /// ID of the original article when this bundle is a machine translation.
+    var translationOf: String?
+    var language: String?
 }
 
 /// Optional rich preview metadata for standalone link cards stored alongside an article in `assets/cards.json`.

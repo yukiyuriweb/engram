@@ -15,6 +15,7 @@ Engram is a lightweight native macOS app (SwiftUI + AppKit/WebKit, no external S
 - **Immutable articles, separate state.** Articles are only written on save or explicit re-fetch. Reading progress, font size, recent Tomes, resurfacing history, RSS feeds, and feed articles live in `~/Library/Application Support/Engram/state.json`.
 - **Safe re-fetching.** Re-fetching replaces an existing `index.md` only when it succeeds and does not produce a worse conversion status or more missing structures.
 - **Structural verification.** Compare headings, code blocks (including content), images, tables, math expressions, and embeds before and after conversion. Record discrepancies in `conversion: partial` and `missing`.
+- **Translations are separate bundles.** `ArticleTranslator` never modifies the original. A translation has its own ID, a copy of `assets/`, and `translation_of` / `language` in the frontmatter. It shares the original's `url`, so it must be excluded from re-fetching.
 - **Tome edits preserve user content.** `TomeStore` only edits matching link lines or appends to the end of `tomes/*.md` so handwritten headings and notes remain untouched. Handle escaped brackets (`\[`, `\]`) in link labels.
 
 ## Rendering & security
@@ -23,6 +24,11 @@ Engram is a lightweight native macOS app (SwiftUI + AppKit/WebKit, no external S
 - **Offline bundled JS/CSS.** KaTeX (`engram-katex://`), Mermaid (`engram-mermaid://`), and highlight.js (`engram-hljs://`) are served from the app bundle with no CDN calls.
 - **Embeds.** X/Twitter embeds recognize both bare status URLs and Defuddle attribution blockquotes ending in a status link (`blockquote.twitter-tweet`), keeping the saved quote as offline fallback. YouTube embeds use `youtube-nocookie.com` with `baseURL: https://engram.local/` and `strict-origin-when-cross-origin` referrer policy to avoid Error 153.
 - **Feed web views.** RSS articles render as live web pages (never extracted/replaced) with `ContentBlocker` and toggleable `ArticleOnly` mode (`⇧⌘R`).
+
+## Translation
+
+- `AgyCommand` runs `agy -p` in an empty temporary directory with file, command, and MCP tools denied through `--settings`, because article text is untrusted. `search_web` ignores deny rules (checked 2026-12-29), so never put anything but the article in the prompt. Never add `--dangerously-skip-permissions`.
+- Fenced code and `$$` blocks are swapped for `⟦BLOCK-n⟧` tokens before translation and restored verbatim.
 
 ## Architecture notes
 

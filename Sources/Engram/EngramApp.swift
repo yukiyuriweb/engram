@@ -408,7 +408,16 @@ private struct EngramCommands: Commands {
                     store.refetch(article)
                 }
             }
-            .disabled(isFeedScope || store.selectedArticle == nil || store.isWorking)
+            .disabled(isFeedScope || store.selectedArticle == nil || store.isWorking || store.selectedArticle?.metadata.translationOf != nil)
+
+            Button(String(localized: "Translate into Japanese")) {
+                if let article = store.selectedArticle {
+                    store.translate(article)
+                }
+            }
+            .disabled(isFeedScope || store.selectedArticle.map {
+                !ArticleTranslator.canTranslate($0) || store.translatingIDs.contains($0.id)
+            } ?? true)
 
             Button(isFeedScope ? String(localized: "Open in Browser") : String(localized: "Open Original Page")) {
                 if isFeedScope {

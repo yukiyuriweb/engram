@@ -240,7 +240,7 @@ struct ContentView: View {
                 .background(.bar)
             } else if let message = store.statusMessage {
                 HStack(spacing: 8) {
-                    if store.isWorking {
+                    if store.isWorking || !store.translatingIDs.isEmpty {
                         ProgressView()
                             .controlSize(.small)
                     }
@@ -726,10 +726,18 @@ struct ContentView: View {
         Button(prog.status == .finished ? String(localized: "Mark as Unread") : String(localized: "Mark as Finished")) {
             store.setReadingStatus(prog.status == .finished ? .unread : .finished, for: article.id)
         }
-        Button(String(localized: "Re-fetch")) {
-            store.refetch(article)
+        if article.metadata.translationOf == nil {
+            Button(store.translation(of: article) == nil
+                   ? String(localized: "Translate into Japanese")
+                   : String(localized: "Translate Again")) {
+                store.translate(article)
+            }
+            .disabled(!ArticleTranslator.canTranslate(article) || store.translatingIDs.contains(article.id))
+            Button(String(localized: "Re-fetch")) {
+                store.refetch(article)
+            }
+            .disabled(store.isWorking)
         }
-        .disabled(store.isWorking)
         Button(String(localized: "Open Original Page")) {
             if let url = URL(string: article.metadata.url) {
                 NSWorkspace.shared.open(url)
@@ -911,6 +919,11 @@ private struct ArticleRow: View {
                         .lineLimit(1)
                 }
                 Spacer()
+                if article.metadata.translationOf != nil {
+                    Label(String(localized: "Translation"), systemImage: "translate")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
                 ConversionBadge(status: article.metadata.conversion)
             }
         }
@@ -1064,12 +1077,20 @@ private struct ArticleReaderView: View {
                 .help(store.showRawMarkdown ? String(localized: "Switch to Reader View") : String(localized: "Show Markdown Source"))
 
                 Button {
+                    store.translate(article)
+                } label: {
+                    Label(String(localized: "Translate"), systemImage: "translate")
+                }
+                .help(String(localized: "Translate into Japanese and list it next to the original in its Tomes"))
+                .disabled(!ArticleTranslator.canTranslate(article) || store.translatingIDs.contains(article.id))
+
+                Button {
                     store.refetch(article)
                 } label: {
                     Label(String(localized: "Re-fetch"), systemImage: "arrow.triangle.2.circlepath")
                 }
                 .help(String(localized: "Re-fetch Article from Original URL"))
-                .disabled(store.isWorking)
+                .disabled(store.isWorking || article.metadata.translationOf != nil)
 
                 Button {
                     if let url = URL(string: article.metadata.url) {
@@ -1111,11 +1132,20 @@ private struct TomePickerSheet: View {
 
     @State private var query = ""
     @State private var newName = ""
+    @State private var withTranslation = false
 
     private var filtered: [Tome] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return store.orderedTomesForPicker }
         return store.orderedTomesForPicker.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+
+    private func add(to tome: Tome) {
+        if withTranslation {
+            store.addWithTranslation(article: article, to: tome)
+        } else {
+            store.add(article: article, to: tome)
+        }
     }
 
     var body: some View {
@@ -1127,7 +1157,7 @@ private struct TomePickerSheet: View {
 
             List(filtered) { tome in
                 Button {
-                    store.add(article: article, to: tome)
+                    add(to: tome)
                     dismiss()
                 } label: {
                     HStack {
@@ -1144,6 +1174,10 @@ private struct TomePickerSheet: View {
             }
             .frame(width: 360, height: 220)
 
+            if ArticleTranslator.canTranslate(article) {
+                Toggle(String(localized: "Also add a Japanese translation"), isOn: $withTranslation)
+            }
+
             Divider()
 
             HStack {
@@ -1151,7 +1185,7 @@ private struct TomePickerSheet: View {
                     .textFieldStyle(.roundedBorder)
                 Button(String(localized: "Create & Add")) {
                     if let created = store.createTome(title: newName) {
-                        store.add(article: article, to: created)
+                        add(to: created)
                         dismiss()
                     }
                 }
@@ -1166,6 +1200,9 @@ private struct TomePickerSheet: View {
             }
         }
         .padding(20)
+        .onAppear {
+            withTranslation = store.translation(of: article) != nil
+        }
     }
 }
 
@@ -1463,6 +1500,7 @@ private struct FeedTomePickerSheet: View {
 
     @State private var query = ""
     @State private var newName = ""
+    @State private var withTranslation = false
 
     private var filtered: [Tome] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1479,7 +1517,7 @@ private struct FeedTomePickerSheet: View {
 
             List(filtered) { tome in
                 Button {
-                    store.saveFeedArticle(feedArticle, to: tome, liveWebView: liveWebView)
+                    store.saveFeedArticle(feedArticle, to: tome, liveWebView: liveWebView, withTranslation: withTranslation)
                     dismiss()
                 } label: {
                     HStack {
@@ -1496,6 +1534,8 @@ private struct FeedTomePickerSheet: View {
             }
             .frame(width: 360, height: 220)
 
+            Toggle(String(localized: "Also add a Japanese translation"), isOn: $withTranslation)
+
             Divider()
 
             HStack {
@@ -1503,7 +1543,7 @@ private struct FeedTomePickerSheet: View {
                     .textFieldStyle(.roundedBorder)
                 Button(String(localized: "Create & Save")) {
                     if let created = store.createTome(title: newName) {
-                        store.saveFeedArticle(feedArticle, to: created, liveWebView: liveWebView)
+                        store.saveFeedArticle(feedArticle, to: created, liveWebView: liveWebView, withTranslation: withTranslation)
                         dismiss()
                     }
                 }

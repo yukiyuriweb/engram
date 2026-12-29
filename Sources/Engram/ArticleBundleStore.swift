@@ -94,6 +94,24 @@ enum ArticleBundleStore {
         )
     }
 
+    /// Saves a translation as its own self-contained bundle, with a copy of the original's assets.
+    static func saveTranslation(
+        metadata: ArticleMetadata,
+        body: String,
+        of original: SavedArticleBundle,
+        root: URL = defaultRoot
+    ) throws -> SavedArticleBundle {
+        let fm = FileManager.default
+        var assets: [(fileName: String, data: Data)] = []
+        if fm.fileExists(atPath: original.assetsURL.path) {
+            for url in try fm.contentsOfDirectory(at: original.assetsURL, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+            where try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true {
+                assets.append((url.lastPathComponent, try Data(contentsOf: url)))
+            }
+        }
+        return try save(metadata: metadata, body: body, assets: assets, root: root)
+    }
+
     /// Safely replaces an existing bundle during re-fetch. Returns nil and leaves the existing file untouched
     /// when the new conversion is worse than the existing one (lower status rank or more missing entries).
     static func replaceIfNotWorse(
@@ -191,6 +209,12 @@ enum ArticleBundleStore {
                 lines.append("  - \"\(escapeYAML(item))\"")
             }
         }
+        if let original = metadata.translationOf {
+            lines.append("translation_of: \"\(original)\"")
+        }
+        if let language = metadata.language {
+            lines.append("language: \(language)")
+        }
         lines.append("---")
 
         let trimmedBody = body.trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
@@ -210,6 +234,8 @@ enum ArticleBundleStore {
         var saved = Date()
         var conversion: ConversionStatus = .ok
         var missing: [String] = []
+        var translationOf: String?
+        var language: String?
         var body = markdown
 
         if markdown.hasPrefix("---\n"),
@@ -246,6 +272,8 @@ enum ArticleBundleStore {
                     conversion = ConversionStatus(rawValue: value) ?? .partial
                 case "missing":
                     if rawValue.isEmpty { currentList = "missing" }
+                case "translation_of": translationOf = value.isEmpty ? nil : value
+                case "language": language = value.isEmpty ? nil : value
                 default:
                     break
                 }
@@ -261,7 +289,9 @@ enum ArticleBundleStore {
             published: published,
             saved: saved,
             conversion: conversion,
-            missing: missing
+            missing: missing,
+            translationOf: translationOf,
+            language: language
         )
         return (metadata, body)
     }
