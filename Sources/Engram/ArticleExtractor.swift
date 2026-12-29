@@ -674,7 +674,8 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             let limitedTargets = Array(targetURLs.prefix(20))
             var nextIndex = 0
             let maxConcurrency = 4
-            for _ in 0..<min(maxConcurrency, limitedTargets.count) {
+            let enqueueNext = { (group: inout TaskGroup<(FetchedCardMeta, (String, Data)?)>) in
+                guard nextIndex < limitedTargets.count else { return }
                 let urlString = limitedTargets[nextIndex]
                 nextIndex += 1
                 group.addTask {
@@ -688,6 +689,9 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
                     }
                     return (meta, imageAsset)
                 }
+            }
+            for _ in 0..<min(maxConcurrency, limitedTargets.count) {
+                enqueueNext(&group)
             }
             for await (meta, imageAsset) in group {
                 fetchedMetas[meta.url] = meta
@@ -704,21 +708,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
                         imageFile: imageFile
                     )
                 }
-                if nextIndex < limitedTargets.count {
-                    let urlString = limitedTargets[nextIndex]
-                    nextIndex += 1
-                    group.addTask {
-                        let meta = await fetchCardMetadata(urlString: urlString, session: session)
-                        var imageAsset: (String, Data)?
-                        if let imgURL = meta.imageURL,
-                           let referer = URL(string: urlString),
-                           let (data, ext) = await fetchImage(urlString: imgURL, referer: referer, session: session) {
-                            let hash = URLNormalizer.deterministicID(for: urlString)
-                            imageAsset = ("card-\(hash).\(ext)", data)
-                        }
-                        return (meta, imageAsset)
-                    }
-                }
+                enqueueNext(&group)
             }
         }
 
@@ -763,7 +753,10 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
                 return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
             }
             var headData = Data()
-            headData.reserveCapacity(min(maxHeadBytes, max(0, Int(http.expectedContentLength))))
+            let initialCapacity = http.expectedContentLength > 0
+                ? min(maxHeadBytes, Int(http.expectedContentLength))
+                : 32 * 1024
+            headData.reserveCapacity(initialCapacity)
             for try await byte in bytes {
                 headData.append(byte)
                 if headData.count >= maxHeadBytes { break }
