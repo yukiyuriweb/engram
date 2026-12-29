@@ -903,9 +903,9 @@ enum MarkdownHTMLRenderer {
                         .replacingOccurrences(of: "&gt;", with: ">")
                         .replacingOccurrences(of: "&amp;", with: "&")
                         .replacingOccurrences(of: "&quot;", with: "\"")
-                    let isPlainCurrency = rawInner.first?.isNumber == true
-                        && rawInner.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," })
-                    if !isPlainCurrency {
+                    let afterClose = input.index(after: close)
+                    let next = afterClose < end ? input[afterClose] : nil
+                    if !InlineMathRule.isPlainCurrency(rawInner, followedBy: next) {
                         let normalized = normalizeTex(rawInner)
                         let attr = escapeHTML(normalized)
                         let token = "\u{0000}MATH\(placeholders.count)\u{0000}"

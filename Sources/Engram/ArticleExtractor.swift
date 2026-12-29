@@ -224,6 +224,21 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           }
         }
 
+        // Replace note.com quote cards with plain Markdown links. Their iframes load lazily, so Defuddle
+        // either drops them (not loaded yet) or leaves raw `<iframe>` HTML that readers show as text.
+        for (const figure of document.querySelectorAll("figure[embedded-service='note'][data-src]")) {
+          const targetURL = figure.getAttribute("data-src") || "";
+          if (!/^https:\\/\\/note\\.com\\//i.test(targetURL)) continue;
+          const link = document.createElement("a");
+          link.href = targetURL;
+          link.textContent = targetURL;
+          const p = document.createElement("p");
+          p.appendChild(link);
+          figure.before(p);
+          figure.style.display = "none";
+          restoredIframes.push({ placeholder: p, iframe: figure });
+        }
+
         // Replace Zenn Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
         for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/mermaid']")) {
           const encoded = iframe.getAttribute("data-content") || "";
@@ -309,6 +324,33 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           h.className = cls.replace(/\\b(article-title|entry-title)\\b/g, "").trim();
         }
 
+        // Defuddle removes trailing headings that have no text after them, even when an image follows
+        // (e.g. a paywalled note.com article cut off right after a figure). Put a temporary text marker
+        // after the last such image so the heading survives; it is stripped from the Markdown below.
+        const trailingMarkerText = "engram-trailing-marker";
+        const trailingMarkers = [];
+        const lastHeading = Array.from(root.querySelectorAll("h2, h3, h4, h5, h6"))
+          .filter((el) => !isChrome(el) && (el.textContent || "").trim().length > 0).pop();
+        if (lastHeading) {
+          const range = document.createRange();
+          range.setStartAfter(lastHeading);
+          range.setEnd(root, root.childNodes.length);
+          const rest = range.cloneContents();
+          for (const el of rest.querySelectorAll("script, style, noscript, template")) el.remove();
+          const lastImage = Array.from(root.querySelectorAll("img")).filter((img) => !isChrome(img)).pop();
+          const imageFollows = lastImage
+            && (lastHeading.compareDocumentPosition(lastImage) & Node.DOCUMENT_POSITION_FOLLOWING)
+            && !lastHeading.contains(lastImage);
+          if (imageFollows && !(rest.textContent || "").trim()) {
+            let block = lastImage;
+            while (!block.parentNode.contains(lastHeading)) block = block.parentNode;
+            const marker = document.createElement("p");
+            marker.textContent = trailingMarkerText;
+            block.after(marker);
+            trailingMarkers.push(marker);
+          }
+        }
+
         // Collect pre-conversion structure counts from the article body root, excluding site chrome
         // and tiny avatar/UI icons. Exclude h1 elements because Defuddle promotes the article title to frontmatter.
         const headings = Array.from(root.querySelectorAll("h2, h3, h4, h5, h6"))
@@ -370,7 +412,8 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           if (el.parentElement && el.parentElement.closest(".katex, .MathJax, math")) return false;
           return true;
         }).length;
-        const tweetEmbeds = Array.from(root.querySelectorAll("blockquote.twitter-tweet, iframe[src*='platform.twitter.com']"))
+        // `platform.twitter.com/widgets/...` iframes are share/follow buttons, not embedded posts.
+        const tweetEmbeds = Array.from(root.querySelectorAll("blockquote.twitter-tweet, iframe[src*='platform.twitter.com/embed/']"))
           .filter((el) => !isChrome(el)).length;
         const ytEmbeds = Array.from(root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']"))
           .filter((el) => !isChrome(el)).length;
@@ -404,7 +447,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             useAsync: true
           });
           const result = await defuddle.parseAsync();
-          let content = result.content || "";
+          let content = (result.content || "").replace(new RegExp(`\\s*${trailingMarkerText}\\s*`, "g"), "\\n\\n").trim();
 
           // Restore body images that Defuddle deduplicated away because they matched `og:image` / `result.image`.
           if (result.image && /^https?:\\/\\//i.test(result.image) && !content.includes(result.image)) {
@@ -456,6 +499,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         } finally {
           for (const d of reopenedDetails) d.removeAttribute("open");
           for (const m of restoredCallouts) m.remove();
+          for (const m of trailingMarkers) m.remove();
           for (const c of restoredClasses) c.el.className = c.className;
           for (const r of restoredIframes) {
             r.placeholder.remove();
