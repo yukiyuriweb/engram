@@ -128,9 +128,10 @@ enum TomeStore {
         return try load(fileURL: tome.fileURL)
     }
 
-    /// Appends a single Markdown link line to the end of the Tome file without touching any existing lines.
+    /// Adds a single Markdown link line without touching any existing lines: right after the line of
+    /// `precedingID` when the Tome lists that article, otherwise at the end of the file.
     @discardableResult
-    static func append(article: SavedArticleBundle, to tome: Tome) throws -> Tome {
+    static func append(article: SavedArticleBundle, to tome: Tome, after precedingID: String? = nil) throws -> Tome {
         let current = try String(contentsOf: tome.fileURL, encoding: .utf8)
         let relPath = relativePath(from: tome.fileURL.deletingLastPathComponent(), to: article.fileURL)
         let existingEntries = parseEntries(in: current)
@@ -146,7 +147,11 @@ enum TomeStore {
         let linkLine = "- [\(safeTitle)](\(relPath))\n"
 
         let updated: String
-        if current.isEmpty || current.hasSuffix("\n") {
+        var lines = current.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        if let precedingID, let index = lines.firstIndex(where: { parseLinkLine($0)?.articleID == precedingID }) {
+            lines.insert(String(linkLine.dropLast()), at: index + 1)
+            updated = lines.joined(separator: "\n")
+        } else if current.isEmpty || current.hasSuffix("\n") {
             updated = current + linkLine
         } else {
             updated = current + "\n" + linkLine

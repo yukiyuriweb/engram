@@ -162,6 +162,8 @@ final class EngramStore: ObservableObject {
     @Published var selectedArticleID: String?
     @Published var selectedFeedArticleKey: String?
     @Published private(set) var isWorking = false
+    /// IDs of original articles with a translation in progress.
+    @Published private(set) var translatingIDs: Set<String> = []
     @Published var statusMessage: String?
     @Published var showRawMarkdown = false
     @Published var fontSize: Double
@@ -570,7 +572,8 @@ final class EngramStore: ObservableObject {
     }
 
     func refetch(_ existing: SavedArticleBundle) {
-        guard !isWorking else { return }
+        // A translation shares the original's URL, so re-fetching would overwrite it with the original text.
+        guard existing.metadata.translationOf == nil, !isWorking else { return }
         isWorking = true
         statusMessage = String(localized: "Re-fetching article…")
 
@@ -599,6 +602,52 @@ final class EngramStore: ObservableObject {
                 }
             } catch {
                 statusMessage = String(localized: "Re-fetch failed; existing file was kept.")
+            }
+        }
+    }
+
+    // MARK: Translation
+
+    func translation(of article: SavedArticleBundle) -> SavedArticleBundle? {
+        articles.first { $0.metadata.translationOf == article.id }
+    }
+
+    /// Adds an article and its Japanese translation to a Tome, translating first when none exists yet.
+    func addWithTranslation(article: SavedArticleBundle, to tome: Tome) {
+        add(article: article, to: tome)
+        if let existing = translation(of: article), let current = tomes.first(where: { $0.id == tome.id }) {
+            add(article: existing, to: current, after: article.id)
+        } else {
+            translate(article)
+        }
+    }
+
+    /// Translates an article into its own bundle and lists it right after the original in every Tome
+    /// that contains the original when the translation finishes. The original is never modified.
+    func translate(_ article: SavedArticleBundle) {
+        guard ArticleTranslator.canTranslate(article), !translatingIDs.contains(article.id) else { return }
+        let root = rootURL
+        translatingIDs.insert(article.id)
+        statusMessage = String(localized: "Translating “\(article.metadata.title)”…")
+
+        Task {
+            defer { translatingIDs.remove(article.id) }
+            do {
+                let result = try await ArticleTranslator.translate(article)
+                // The original may have been moved to the Trash in the meantime.
+                guard articles.contains(where: { $0.id == article.id }) else { return }
+                let bundle = try await Task.detached(priority: .utility) {
+                    try ArticleBundleStore.saveTranslation(metadata: result.metadata, body: result.body, of: article, root: root)
+                }.value
+                upsert(bundle)
+                for tome in tomes where tome.entries.contains(where: { $0.articleID == article.id }) {
+                    add(article: bundle, to: tome, after: article.id)
+                }
+                statusMessage = bundle.metadata.conversion == .ok
+                    ? String(localized: "Translated “\(article.metadata.title)”.")
+                    : String(localized: "Translated with missing structures.")
+            } catch {
+                statusMessage = error.localizedDescription
             }
         }
     }
@@ -653,9 +702,9 @@ final class EngramStore: ObservableObject {
         }
     }
 
-    func add(article: SavedArticleBundle, to tome: Tome, registerUndo: Bool = true) {
+    func add(article: SavedArticleBundle, to tome: Tome, after precedingID: String? = nil, registerUndo: Bool = true) {
         markLocalTomeWrite()
-        guard let updated = try? TomeStore.append(article: article, to: tome) else { return }
+        guard let updated = try? TomeStore.append(article: article, to: tome, after: precedingID) else { return }
         let didAdd = updated.entries.count > tome.entries.count
         replaceTome(updated)
         readingState.markTomeUsed(tome.id)
@@ -682,7 +731,7 @@ final class EngramStore: ObservableObject {
                 }
                 target.undoManager?.registerUndo(withTarget: target) { redoTarget in
                     if let currentTome = redoTarget.tomes.first(where: { $0.id == tomeID }) {
-                        redoTarget.add(article: article, to: currentTome, registerUndo: true)
+                        redoTarget.add(article: article, to: currentTome, after: precedingID, registerUndo: true)
                     }
                 }
                 target.undoManager?.setActionName(String(localized: "Add to Tome"))
@@ -715,12 +764,16 @@ final class EngramStore: ObservableObject {
         replaceTome(updated)
     }
 
+    private var refetchTargets: [SavedArticleBundle] {
+        articles.filter { $0.metadata.conversion != .ok && $0.metadata.translationOf == nil }
+    }
+
     var partialOrFailedCount: Int {
-        articles.filter { $0.metadata.conversion != .ok }.count
+        refetchTargets.count
     }
 
     func refetchPartialOrFailed() {
-        let targets = articles.filter { $0.metadata.conversion != .ok }
+        let targets = refetchTargets
         guard !targets.isEmpty else {
             statusMessage = String(localized: "No partial or failed articles to re-fetch.")
             return
@@ -1128,7 +1181,12 @@ final class EngramStore: ObservableObject {
 
     /// Saves an RSS feed article as a durable Markdown bundle (reusing the loaded web view when available),
     /// adds it to `targetTome`, marks it read, and advances to the next feed article.
-    func saveFeedArticle(_ article: FeedArticle, to targetTome: Tome?, liveWebView: WKWebView? = nil) {
+    func saveFeedArticle(
+        _ article: FeedArticle,
+        to targetTome: Tome?,
+        liveWebView: WKWebView? = nil,
+        withTranslation: Bool = false
+    ) {
         guard !isWorking else { return }
         let root = rootURL
         setFeedArticleRead(article.key, true)
@@ -1158,6 +1216,9 @@ final class EngramStore: ObservableObject {
                 statusMessage = bundle.metadata.conversion == .ok
                     ? String(localized: "Saved cleanly.")
                     : String(localized: "Saved with missing structures.")
+                if withTranslation, let targetTome {
+                    addWithTranslation(article: bundle, to: targetTome)
+                }
             } catch {
                 if selectedFeedArticleKey == article.key {
                     selectAdjacentFeedArticle(delta: 1)

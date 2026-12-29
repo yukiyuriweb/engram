@@ -205,3 +205,18 @@
 "Scan this QR code in Engram for Android to pair." = "Engram for Android でこの QR コードを読み取って接続します。";
 "Copy Pairing URL" = "ペアリング URL をコピー";
 "Done" = "完了";
+
+/* Translation */
+"Translate" = "翻訳";
+"Translation" = "翻訳";
+"Translate into Japanese" = "日本語に翻訳";
+"Translate Again" = "翻訳し直す";
+"Translate into Japanese and list it next to the original in its Tomes" = "日本語に翻訳し、原文が入っている Tome で原文の次に並べる";
+"Also add a Japanese translation" = "日本語訳も一緒に追加する";
+"Translating “%@”…" = "「%@」を翻訳中…";
+"Translated “%@”." = "「%@」を翻訳しました。";
+"Translated with missing structures." = "翻訳しましたが、欠けた要素があります。";
+"Translation failed: %@" = "翻訳できませんでした: %@";
+"Couldn’t find the agy command." = "agy コマンドが見つかりません。";
+"the title was lost" = "タイトルが失われました";
+"empty response" = "応答が空でした";

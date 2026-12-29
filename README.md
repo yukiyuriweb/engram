@@ -8,6 +8,7 @@ Every saved article lives in its own folder (`index.md` + `./assets/`) under `~/
 
 - **Durable Markdown bundles** — Converts articles via bundled Defuddle with structural verification (`ok` / `partial` / `failed`), local image caching, and safe re-fetching that never overwrites a file with a worse result.
 - **Tomes & Read Later** — Group saved articles into ordered Markdown reading lists under `~/brain/engram/tomes/`. Line-level edits preserve handwritten headings and notes. Supports `⌘Z` Undo and watches `tomes/` for external edits.
+- **Japanese translation** — Translates an article through the [Antigravity CLI](https://antigravity.google) (`agy -p`, tools denied) into its own bundle and lists it right after the original in every Tome that contains it. Code blocks and display math are kept verbatim.
 - **Sanitized offline-first reader** — Renders Markdown in `WKWebView` with a strict CSP and per-article asset isolation (`engram-asset://<id>/`). Includes bundled offline KaTeX, Mermaid, and highlight.js, plus link cards, X/Twitter embeds (with quote fallback), YouTube embeds (`youtube-nocookie.com`), font scaling, dark mode, and scroll position restore.
 - **RSS / Atom feeds & OPML** — Subscribe to feeds, import OPML, read original web pages with ad blocking and Article Only mode (`⇧⌘R`), and save live pages directly into Read Later or a Tome.
 - **Batch & Advent Calendar import** — Paste multiple URLs or import Qiita / Adventar Advent Calendars in date order with paced, pausable, resumable fetching and one-click calendar updates.
@@ -36,6 +37,7 @@ All shortcuts are also listed in the **File**, **Article**, and **View** menus.
 
 - macOS 27 or later
 - Xcode 27 or later (Swift 6.4+)
+- `agy`, signed in, for translation (optional)
 
 ## Build
 
