@@ -111,6 +111,7 @@ enum MarkdownStructureInspector {
         pattern: #"^https?://(?:(?:www\.|mobile\.)?(?:twitter|x)\.com/[^/\s]+/status/\d+|(?:www\.)?youtube\.com/watch\?[^\s]*v=[A-Za-z0-9_-]+|youtu\.be/[A-Za-z0-9_-]+)(?:[^\s]*)$"#,
         options: [.caseInsensitive]
     )
+    private static let rawIframeRegex = try! NSRegularExpression(pattern: #"<iframe\s[^>]*src="#, options: [.caseInsensitive])
     private static let markdownImageRegex = try! NSRegularExpression(pattern: #"!\[[^\]]*\]\([^)]+\)"#)
 
     static func inspect(_ markdown: String) -> StructureCounts {
@@ -164,8 +165,11 @@ enum MarkdownStructureInspector {
 
             let trimmed = line.trimmingCharacters(in: .whitespaces)
 
-            if trimmed.lowercased().hasPrefix("<iframe") {
-                counts.rawIframes += trimmed.lowercased().components(separatedBy: "<iframe").count - 1
+            if trimmed.lowercased().contains("<iframe") {
+                let withoutCode = trimmed.replacingOccurrences(of: #"(`+).+?\1"#, with: "", options: .regularExpression)
+                counts.rawIframes += rawIframeRegex.numberOfMatches(
+                    in: withoutCode, range: NSRange(withoutCode.startIndex..., in: withoutCode)
+                )
             }
 
             // Headings (# ...)

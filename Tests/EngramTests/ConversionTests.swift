@@ -187,6 +187,8 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(StructureCounts.compare(source: StructureCounts(), markdown: raw), ["raw_iframe: 2"])
         let code = MarkdownStructureInspector.inspect("```html\n<iframe src=\"https://a.example/\"></iframe>\n```")
         XCTAssertEqual(code.rawIframes, 0)
+        let inline = MarkdownStructureInspector.inspect("Use `<iframe src=\"x\">` here. <p><iframe src=\"https://a.example/\"></iframe></p>")
+        XCTAssertEqual(inline.rawIframes, 1)
     }
 
     func testMultilineDisplayMathIsCounted() {

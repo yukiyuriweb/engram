@@ -238,7 +238,11 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             .filter((el) => !el.querySelector(blocks))
             .map((el) => Array.from(el.childNodes).map((n) => (n.textContent || "").replace(/\\s+/g, " ").trim()).filter(Boolean).join(" "))
             .filter(Boolean);
-          if (lines.length === 0) continue;
+          if (lines.length === 0) {
+            const plain = (doc.body.textContent || "").replace(/\\s+/g, " ").trim();
+            if (!plain) continue;
+            lines.push(plain);
+          }
           // A paragraph with line breaks, because Defuddle drops short lists as navigation.
           const text = document.createElement("p");
           lines.forEach((line, index) => {
@@ -477,8 +481,9 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           let content = (result.content || "").replace(new RegExp(`\\s*${trailingMarkerText}\\s*`, "g"), "\\n\\n").trim();
 
           // Posts on X are saved as a bare URL on its own line, which readers recognize as an embed.
-          for (const { url } of tweetLinks) {
-            content = content.replace(/^\\[[^\\]]*\\]\\(([^)\\s]+)\\)[ \\t]*$/gm, (whole, target) => (target === url ? url : whole));
+          if (tweetLinks.length > 0) {
+            const tweetURLs = new Set(tweetLinks.map((t) => t.url));
+            content = content.replace(/^\\[[^\\]]*\\]\\(([^)\\s]+)\\)[ \\t]*$/gm, (whole, target) => (tweetURLs.has(target) ? target : whole));
           }
 
           // Restore body images that Defuddle deduplicated away because they matched `og:image` / `result.image`.
