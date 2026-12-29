@@ -201,7 +201,7 @@ final class EngramStore: ObservableObject {
         self.readingState = resolvedState
         self.fontSize = resolvedState.state.fontSize
         self.feeds = resolvedState.state.feeds ?? []
-        self.feedArticles = (resolvedState.state.feedArticles ?? []).sorted { $0.date > $1.date }
+        self.feedArticles = (resolvedState.state.feedArticles ?? []).sorted(by: FeedArticle.isNewerOrder)
         reload()
         tomesWatcher = DirectoryWatcher(url: TomeStore.tomesDirectory(root: rootURL)) { [weak self] in
             guard let self, Date() > self.suppressWatcherUntil else { return }
@@ -1054,6 +1054,7 @@ final class EngramStore: ObservableObject {
         isRefreshingFeeds = true
         statusMessage = String(localized: "Updating feeds…")
         let urls = feeds.map(\.url)
+        let fetchedAt = Date()
         Task {
             await withTaskGroup(of: (String, Result<ParsedFeed, Error>).self) { group in
                 for url in urls {
@@ -1074,7 +1075,7 @@ final class EngramStore: ObservableObject {
                         feeds[i].siteURL = parsed.siteURL ?? feeds[i].siteURL
                         feeds[i].failures = nil
                         feedErrors[url] = nil
-                        mergeFeed(parsed, into: url)
+                        mergeFeed(parsed, into: url, addedAt: fetchedAt)
                     case .failure(let error):
                         if Fetcher.isPermanent(error) { feeds[i].failures = (feeds[i].failures ?? 0) + 1 }
                         feedErrors[url] = error.localizedDescription
@@ -1087,8 +1088,7 @@ final class EngramStore: ObservableObject {
         }
     }
 
-    func mergeFeed(_ parsed: ParsedFeed, into url: String) {
-        let now = Date()
+    func mergeFeed(_ parsed: ParsedFeed, into url: String, addedAt: Date = Date()) {
         var index: [String: Int] = [:]
         for (i, a) in feedArticles.enumerated() where a.feed == url { index[a.id] = i }
         for item in parsed.items {
@@ -1107,7 +1107,8 @@ final class EngramStore: ObservableObject {
                         feed: url,
                         title: item.title,
                         link: item.link,
-                        date: date ?? now,
+                        date: date ?? addedAt,
+                        addedAt: addedAt,
                         readAt: nil,
                         image: item.image,
                         excerpt: item.excerpt
@@ -1115,7 +1116,7 @@ final class EngramStore: ObservableObject {
                 )
             }
         }
-        feedArticles.sort { $0.date > $1.date }
+        feedArticles.sort(by: FeedArticle.isNewerOrder)
         let current = Set(parsed.items.map(\.id))
         var kept = 0
         feedArticles.removeAll { a in
