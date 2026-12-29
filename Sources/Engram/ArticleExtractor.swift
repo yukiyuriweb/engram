@@ -224,6 +224,21 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           }
         }
 
+        // Replace note.com quote cards with plain Markdown links. Their iframes load lazily, so Defuddle
+        // either drops them (not loaded yet) or leaves raw `<iframe>` HTML that readers show as text.
+        for (const figure of document.querySelectorAll("figure[embedded-service='note'][data-src]")) {
+          const targetURL = figure.getAttribute("data-src") || "";
+          if (!/^https:\\/\\/note\\.com\\//i.test(targetURL)) continue;
+          const link = document.createElement("a");
+          link.href = targetURL;
+          link.textContent = targetURL;
+          const p = document.createElement("p");
+          p.appendChild(link);
+          figure.before(p);
+          figure.style.display = "none";
+          restoredIframes.push({ placeholder: p, iframe: figure });
+        }
+
         // Replace Zenn Mermaid embed iframes with fenced `mermaid` code blocks from `data-content`.
         for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/mermaid']")) {
           const encoded = iframe.getAttribute("data-content") || "";

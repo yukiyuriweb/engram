@@ -66,6 +66,25 @@ final class ExtractionScriptTests: XCTestCase {
         XCTAssertFalse(result.content.contains("engram-trailing-marker"))
     }
 
+    func testNoteQuoteCardsBecomeLinksWhetherOrNotTheIframeLoaded() async throws {
+        func card(_ id: String, iframe: String) -> String {
+            """
+            <figure data-src="https://note.com/someone/n/\(id)" embedded-service="note"><div><div>\(iframe)</div></div></figure>
+            """
+        }
+        let result = try await extract(body: """
+        <p>Before the cards.</p>
+        \(card("n1111", iframe: #"<iframe class="note-embed" style="visibility:hidden" data-src="https://note.com/embed/notes/n1111"></iframe>"#))
+        \(card("n2222", iframe: #"<iframe class="note-embed" src="https://note.com/embed/notes/n2222"></iframe>"#))
+        <p>After the cards.</p>
+        """)
+        for id in ["n1111", "n2222"] {
+            let url = "https://note.com/someone/n/\(id)"
+            XCTAssertTrue(result.content.contains("[\(url)](\(url))"), result.content)
+        }
+        XCTAssertFalse(result.content.contains("<iframe"), result.content)
+    }
+
     func testTwitterShareButtonIsNotCountedAsEmbed() async throws {
         let button = #"<iframe class="twitter-share-button" src="https://platform.twitter.com/widgets/tweet_button.html#lang=ja"></iframe>"#
         let tweet = #"<iframe src="https://platform.twitter.com/embed/Tweet.html?id=1234567890"></iframe>"#
