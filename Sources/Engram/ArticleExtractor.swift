@@ -204,24 +204,50 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     }
 
     nonisolated static let extractScript = """
-        // Replace Zenn link card iframes with plain Markdown links using their `data-content` URL.
+        // Replace Zenn / Qiita embeds that point at a page (link cards, posts on X, GitHub files, ...) with
+        // plain Markdown links using their `data-content` URL.
         const restoredIframes = [];
-        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/card']")) {
+        const tweetLinks = [];
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/'], iframe[src*='qiita.com/embed-contents/']")) {
           const encoded = iframe.getAttribute("data-content") || "";
           let targetURL = "";
-          try { targetURL = decodeURIComponent(encoded); } catch {}
-          if (!targetURL || !/^https?:\\/\\//i.test(targetURL)) continue;
+          try { targetURL = decodeURIComponent(encoded).trim(); } catch {}
+          if (!/^https?:\\/\\/\\S+$/i.test(targetURL)) continue;
+          // Drop share-tracking parameters so the URL is recognized as a standalone post.
+          const status = targetURL.match(/^https?:\\/\\/(?:www\\.|mobile\\.)?(?:twitter|x)\\.com\\/([^\\/?#]+)\\/status\\/(\\d+)/i);
+          if (status) targetURL = `https://x.com/${status[1]}/status/${status[2]}`;
           const link = document.createElement("a");
           link.href = targetURL;
           link.textContent = targetURL;
-          const parent = iframe.parentNode;
-          if (parent) {
-            const p = document.createElement("p");
-            p.appendChild(link);
-            parent.insertBefore(p, iframe);
-            iframe.style.display = "none";
-            restoredIframes.push({ placeholder: p, iframe });
-          }
+          const p = document.createElement("p");
+          p.appendChild(link);
+          iframe.before(p);
+          iframe.style.display = "none";
+          restoredIframes.push({ placeholder: p, iframe });
+          if (status) tweetLinks.push({ el: p, url: targetURL });
+        }
+
+        // Keep the text of Zenn's custom HTML embeds (e.g. small charts), one line per block.
+        for (const iframe of document.querySelectorAll("iframe[src*='embed.zenn.studio/html']")) {
+          let source = "";
+          try { source = decodeURIComponent(iframe.getAttribute("data-content") || ""); } catch {}
+          const doc = new DOMParser().parseFromString(source, "text/html");
+          for (const el of doc.querySelectorAll("style, script, noscript, template")) el.remove();
+          const blocks = "div, p, li, tr, h1, h2, h3, h4, h5, h6";
+          const lines = Array.from(doc.body.querySelectorAll(blocks))
+            .filter((el) => !el.querySelector(blocks))
+            .map((el) => Array.from(el.childNodes).map((n) => (n.textContent || "").replace(/\\s+/g, " ").trim()).filter(Boolean).join(" "))
+            .filter(Boolean);
+          if (lines.length === 0) continue;
+          // A paragraph with line breaks, because Defuddle drops short lists as navigation.
+          const text = document.createElement("p");
+          lines.forEach((line, index) => {
+            if (index > 0) text.appendChild(document.createElement("br"));
+            text.appendChild(document.createTextNode(line));
+          });
+          iframe.before(text);
+          iframe.style.display = "none";
+          restoredIframes.push({ placeholder: text, iframe });
         }
 
         // Replace note.com quote cards with plain Markdown links. Their iframes load lazily, so Defuddle
@@ -417,7 +443,8 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           .filter((el) => !isChrome(el)).length;
         const ytEmbeds = Array.from(root.querySelectorAll("iframe[src*='youtube.com/embed'], iframe[src*='youtu.be']"))
           .filter((el) => !isChrome(el)).length;
-        const embeds = tweetEmbeds + ytEmbeds;
+        const linkedTweets = tweetLinks.filter((t) => root.contains(t.el) && !isChrome(t.el)).length;
+        const embeds = tweetEmbeds + ytEmbeds + linkedTweets;
 
         // Collect structured tweet & YouTube fallbacks so standalone URLs survive conversion.
         const embedNotes = [];
@@ -448,6 +475,11 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
           });
           const result = await defuddle.parseAsync();
           let content = (result.content || "").replace(new RegExp(`\\s*${trailingMarkerText}\\s*`, "g"), "\\n\\n").trim();
+
+          // Posts on X are saved as a bare URL on its own line, which readers recognize as an embed.
+          for (const { url } of tweetLinks) {
+            content = content.replace(/^\\[[^\\]]*\\]\\(([^)\\s]+)\\)[ \\t]*$/gm, (whole, target) => (target === url ? url : whole));
+          }
 
           // Restore body images that Defuddle deduplicated away because they matched `og:image` / `result.image`.
           if (result.image && /^https?:\\/\\//i.test(result.image) && !content.includes(result.image)) {

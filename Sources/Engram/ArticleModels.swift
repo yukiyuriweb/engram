@@ -23,6 +23,8 @@ struct StructureCounts: Codable, Sendable, Equatable {
     var tables: Int = 0
     var math: Int = 0
     var embeds: Int = 0
+    /// Embeds left in the Markdown as raw `<iframe>` HTML, which readers show as text.
+    var rawIframes: Int = 0
 
     static func compare(source: StructureCounts, markdown: StructureCounts, failedImageCount: Int = 0) -> [String] {
         var missing: [String] = []
@@ -64,6 +66,9 @@ struct StructureCounts: Codable, Sendable, Equatable {
         }
         if markdown.embeds < source.embeds {
             missing.append("embed: \(source.embeds - markdown.embeds)")
+        }
+        if markdown.rawIframes > 0 {
+            missing.append("raw_iframe: \(markdown.rawIframes)")
         }
         return missing
     }
@@ -158,6 +163,10 @@ enum MarkdownStructureInspector {
             }
 
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.lowercased().hasPrefix("<iframe") {
+                counts.rawIframes += trimmed.lowercased().components(separatedBy: "<iframe").count - 1
+            }
 
             // Headings (# ...)
             if isATXHeading(trimmed) {
