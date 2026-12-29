@@ -23,6 +23,8 @@ struct StructureCounts: Codable, Sendable, Equatable {
     var tables: Int = 0
     var math: Int = 0
     var embeds: Int = 0
+    /// Embeds left in the Markdown as raw `<iframe>` HTML, which readers show as text.
+    var rawIframes: Int = 0
 
     static func compare(source: StructureCounts, markdown: StructureCounts, failedImageCount: Int = 0) -> [String] {
         var missing: [String] = []
@@ -65,6 +67,9 @@ struct StructureCounts: Codable, Sendable, Equatable {
         if markdown.embeds < source.embeds {
             missing.append("embed: \(source.embeds - markdown.embeds)")
         }
+        if markdown.rawIframes > 0 {
+            missing.append("raw_iframe: \(markdown.rawIframes)")
+        }
         return missing
     }
 
@@ -106,6 +111,7 @@ enum MarkdownStructureInspector {
         pattern: #"^https?://(?:(?:www\.|mobile\.)?(?:twitter|x)\.com/[^/\s]+/status/\d+|(?:www\.)?youtube\.com/watch\?[^\s]*v=[A-Za-z0-9_-]+|youtu\.be/[A-Za-z0-9_-]+)(?:[^\s]*)$"#,
         options: [.caseInsensitive]
     )
+    private static let rawIframeRegex = try! NSRegularExpression(pattern: #"<iframe\s[^>]*src="#, options: [.caseInsensitive])
     private static let markdownImageRegex = try! NSRegularExpression(pattern: #"!\[[^\]]*\]\([^)]+\)"#)
 
     static func inspect(_ markdown: String) -> StructureCounts {
@@ -158,6 +164,13 @@ enum MarkdownStructureInspector {
             }
 
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+
+            if trimmed.lowercased().contains("<iframe") {
+                let withoutCode = trimmed.replacingOccurrences(of: #"(`+).+?\1"#, with: "", options: .regularExpression)
+                counts.rawIframes += rawIframeRegex.numberOfMatches(
+                    in: withoutCode, range: NSRange(withoutCode.startIndex..., in: withoutCode)
+                )
+            }
 
             // Headings (# ...)
             if isATXHeading(trimmed) {

@@ -85,6 +85,35 @@ final class ExtractionScriptTests: XCTestCase {
         XCTAssertFalse(result.content.contains("<iframe"), result.content)
     }
 
+    func testZennAndQiitaEmbedsAreConverted() async throws {
+        func iframe(_ src: String, _ content: String) -> String {
+            let encoded = content.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            return #"<p>Text between embeds.</p><span><iframe src="\#(src)#id" data-content="\#(encoded)" height="29"></iframe></span>"#
+        }
+        let result = try await extract(body: [
+            iframe("https://embed.zenn.studio/tweet", "https://x.com/some_user/status/123?a=b&s=20"),
+            iframe("https://qiita.com/embed-contents/tweet", "https://x.com/other/status/456"),
+            iframe("https://embed.zenn.studio/card", "https://example.com/zenn"),
+            iframe("https://qiita.com/embed-contents/link-card", "https://example.com/qiita_card"),
+            iframe("https://qiita.com/embed-contents/github-blob", "https://github.com/a/b/blob/main/c.md"),
+            iframe("https://embed.zenn.studio/html", "<div><div><b>300</b><span>made</span></div><div><b>0</b><span>left</span></div><span>orphan</span></div><style>.a{}</style>"),
+            iframe("https://embed.zenn.studio/html", "<span>Plain</span> caption"),
+        ].joined() + "<p>The end.</p>")
+        let lines = result.content.components(separatedBy: "\n")
+        XCTAssertTrue(lines.contains("https://x.com/some_user/status/123"), result.content)
+        XCTAssertTrue(lines.contains("https://x.com/other/status/456"), result.content)
+        for url in ["https://example.com/zenn", "https://example.com/qiita_card", "https://github.com/a/b/blob/main/c.md"] {
+            XCTAssertTrue(result.content.contains("](\(url))"), result.content)
+        }
+        XCTAssertTrue(result.content.contains("300 made"), result.content)
+        XCTAssertTrue(result.content.contains("0 left"), result.content)
+        XCTAssertTrue(result.content.contains("orphan"), result.content)
+        XCTAssertTrue(result.content.contains("Plain caption"), result.content)
+        XCTAssertFalse(result.content.contains("<iframe"), result.content)
+        XCTAssertEqual(result.counts.embeds, 2)
+        XCTAssertEqual(MarkdownStructureInspector.inspect(result.content).embeds, 2)
+    }
+
     func testTwitterShareButtonIsNotCountedAsEmbed() async throws {
         let button = #"<iframe class="twitter-share-button" src="https://platform.twitter.com/widgets/tweet_button.html#lang=ja"></iframe>"#
         let tweet = #"<iframe src="https://platform.twitter.com/embed/Tweet.html?id=1234567890"></iframe>"#

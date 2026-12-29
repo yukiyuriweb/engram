@@ -156,6 +156,7 @@ final class ConversionTests: XCTestCase {
         """
         XCTAssertEqual(ArticleExtractor.extractTitle(from: html), "OG \"Article\" Title")
         XCTAssertEqual(ArticleExtractor.extractTitle(from: "<title>Only &amp; Title</title>"), "Only & Title")
+        XCTAssertEqual(ArticleExtractor.extractTitle(from: "<title>Push 3 &#x2013; it&#39;s &amp;lt; &#38;lt;</title>"), "Push 3 \u{2013} it's &lt; &lt;")
     }
 
     func testYouTubeImageSyntaxRewritesToStandaloneEmbedURL() {
@@ -179,6 +180,15 @@ final class ConversionTests: XCTestCase {
 
         XCTAssertTrue(MarkdownHTMLRenderer.renderInline("At $0.5$ on the axis.").contains("data-tex=\"0.5\""))
         XCTAssertFalse(MarkdownHTMLRenderer.renderInline("Between $5,$6 and $7.").contains("data-tex="))
+    }
+
+    func testRawIframeOutsideCodeIsReportedAsMissing() {
+        let raw = MarkdownStructureInspector.inspect("Text\n\n<iframe src=\"https://a.example/\"></iframe><iframe src=\"https://b.example/\"></iframe>")
+        XCTAssertEqual(StructureCounts.compare(source: StructureCounts(), markdown: raw), ["raw_iframe: 2"])
+        let code = MarkdownStructureInspector.inspect("```html\n<iframe src=\"https://a.example/\"></iframe>\n```")
+        XCTAssertEqual(code.rawIframes, 0)
+        let inline = MarkdownStructureInspector.inspect("Use `<iframe src=\"x\">` here. <p><iframe src=\"https://a.example/\"></iframe></p>")
+        XCTAssertEqual(inline.rawIframes, 1)
     }
 
     func testMultilineDisplayMathIsCounted() {
