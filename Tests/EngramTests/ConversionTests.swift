@@ -167,6 +167,16 @@ final class ConversionTests: XCTestCase {
         XCTAssertEqual(MarkdownStructureInspector.inspect(rewritten).images, 0)
     }
 
+    func testNumericInlineMathIsCountedAndRenderedButPricesAreNot() {
+        // Zenn renders `$0.5$` as math, so counting it as a price reported a false "math: 1".
+        XCTAssertEqual(MarkdownStructureInspector.inspect("At $0.5$ on the axis, $N$ grows.").math, 2)
+        XCTAssertEqual(MarkdownStructureInspector.inspect("Between $5,$6 and $7.").math, 0)
+        XCTAssertEqual(MarkdownStructureInspector.inspect("Between $100$200.").math, 0)
+
+        XCTAssertTrue(MarkdownHTMLRenderer.renderInline("At $0.5$ on the axis.").contains("data-tex=\"0.5\""))
+        XCTAssertFalse(MarkdownHTMLRenderer.renderInline("Between $5,$6 and $7.").contains("data-tex="))
+    }
+
     func testMultilineDisplayMathIsCounted() {
         let md = """
         Before

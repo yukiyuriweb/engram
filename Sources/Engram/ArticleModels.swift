@@ -88,6 +88,18 @@ struct StructureCounts: Codable, Sendable, Equatable {
     }
 }
 
+/// Shared by the structure inspector and the renderer so both agree on what counts as inline math.
+enum InlineMathRule {
+    /// Whether the text between two `$` signs is an amount rather than math. `$0.5$` is math, but the
+    /// `5,` in `$5,$6` and the `100` in `$100$200` are prices whose "closing" `$` starts the next one.
+    static func isPlainCurrency(_ inner: some StringProtocol, followedBy next: Character?) -> Bool {
+        guard inner.first?.isNumber == true,
+              inner.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," })
+        else { return false }
+        return next?.isNumber == true || inner.last?.isNumber != true
+    }
+}
+
 /// Counts structures present in a Markdown document (ignoring frontmatter).
 enum MarkdownStructureInspector {
     private static let embedHostRegex = try! NSRegularExpression(
@@ -298,10 +310,9 @@ enum MarkdownStructureInspector {
                     j = s.index(after: j)
                 }
                 if let close = foundClose {
-                    let inner = s[contentStart..<close]
-                    let isPlainCurrency = inner.first?.isNumber == true
-                        && inner.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," })
-                    if !isPlainCurrency {
+                    let afterClose = s.index(after: close)
+                    let next = afterClose < end ? s[afterClose] : nil
+                    if !InlineMathRule.isPlainCurrency(s[contentStart..<close], followedBy: next) {
                         count += 1
                     }
                     i = s.index(after: close)
