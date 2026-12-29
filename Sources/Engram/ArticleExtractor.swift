@@ -671,7 +671,13 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         var cardInfos: [String: LinkCardInfo] = [:]
 
         await withTaskGroup(of: (FetchedCardMeta, (String, Data)?).self) { group in
-            for urlString in targetURLs.prefix(20) {
+            let limitedTargets = Array(targetURLs.prefix(20))
+            var nextIndex = 0
+            let maxConcurrency = 4
+            let enqueueNext = { (group: inout TaskGroup<(FetchedCardMeta, (String, Data)?)>) in
+                guard nextIndex < limitedTargets.count else { return }
+                let urlString = limitedTargets[nextIndex]
+                nextIndex += 1
                 group.addTask {
                     let meta = await fetchCardMetadata(urlString: urlString, session: session)
                     var imageAsset: (String, Data)?
@@ -683,6 +689,9 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
                     }
                     return (meta, imageAsset)
                 }
+            }
+            for _ in 0..<min(maxConcurrency, limitedTargets.count) {
+                enqueueNext(&group)
             }
             for await (meta, imageAsset) in group {
                 fetchedMetas[meta.url] = meta
@@ -699,6 +708,7 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
                         imageFile: imageFile
                     )
                 }
+                enqueueNext(&group)
             }
         }
 
@@ -735,13 +745,22 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         var request = URLRequest(url: url, timeoutInterval: 6)
         request.setValue("text/html,application/xhtml+xml", forHTTPHeaderField: "Accept")
         do {
-            let (data, response) = try await session.data(for: request)
+            let maxHeadBytes = 256 * 1024
+            let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   http.mimeType?.lowercased().contains("html") == true
             else {
                 return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
             }
-            let headData = data.prefix(256 * 1024)
+            var headData = Data()
+            let initialCapacity = http.expectedContentLength > 0
+                ? min(maxHeadBytes, Int(http.expectedContentLength))
+                : 32 * 1024
+            headData.reserveCapacity(initialCapacity)
+            for try await byte in bytes {
+                headData.append(byte)
+                if headData.count >= maxHeadBytes { break }
+            }
             guard let html = String(data: headData, encoding: .utf8) ?? String(data: headData, encoding: .isoLatin1) else {
                 return FetchedCardMeta(url: urlString, title: nil, description: nil, imageURL: nil)
             }
@@ -787,19 +806,44 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         }
     }
 
-    nonisolated static func extractMetaContent(in html: String, names: [String]) -> String? {
+    private nonisolated static let metaRegexCache: [String: [NSRegularExpression]] = {
+        let names = ["og:description", "description", "twitter:description", "og:image", "twitter:image"]
+        var map: [String: [NSRegularExpression]] = [:]
         for name in names {
             let escaped = NSRegularExpression.escapedPattern(for: name)
             let patterns = [
                 #"(?is)<meta[^>]+(?:property|name)=["']\#(escaped)["'][^>]+content=["']([^"']+)["']"#,
                 #"(?is)<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']\#(escaped)["']"#,
             ]
-            for pattern in patterns {
-                guard let regex = try? NSRegularExpression(pattern: pattern),
-                      let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                      let range = Range(match.range(at: 1), in: html)
+            map[name] = patterns.compactMap { try? NSRegularExpression(pattern: $0) }
+        }
+        return map
+    }()
+
+    private nonisolated static let titleRegexes: [NSRegularExpression] = [
+        #"(?is)<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']"#,
+        #"(?is)<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']"#,
+        #"(?is)<title[^>]*>([^<]+)</title>"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    nonisolated static func extractMetaContent(in html: String, names: [String]) -> String? {
+        let range = NSRange(html.startIndex..., in: html)
+        for name in names {
+            let regexes: [NSRegularExpression]
+            if let cached = metaRegexCache[name] {
+                regexes = cached
+            } else {
+                let escaped = NSRegularExpression.escapedPattern(for: name)
+                regexes = [
+                    #"(?is)<meta[^>]+(?:property|name)=["']\#(escaped)["'][^>]+content=["']([^"']+)["']"#,
+                    #"(?is)<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']\#(escaped)["']"#,
+                ].compactMap { try? NSRegularExpression(pattern: $0) }
+            }
+            for regex in regexes {
+                guard let match = regex.firstMatch(in: html, range: range),
+                      let matchRange = Range(match.range(at: 1), in: html)
                 else { continue }
-                let cleaned = decodeBasicHTMLEntities(String(html[range]))
+                let cleaned = decodeBasicHTMLEntities(String(html[matchRange]))
                     .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 if !cleaned.isEmpty { return cleaned }
@@ -809,17 +853,12 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     }
 
     nonisolated static func extractTitle(from html: String) -> String? {
-        let patterns = [
-            #"(?is)<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']"#,
-            #"(?is)<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']"#,
-            #"(?is)<title[^>]*>([^<]+)</title>"#,
-        ]
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
-                  let match = regex.firstMatch(in: html, range: NSRange(html.startIndex..., in: html)),
-                  let range = Range(match.range(at: 1), in: html)
+        let range = NSRange(html.startIndex..., in: html)
+        for regex in titleRegexes {
+            guard let match = regex.firstMatch(in: html, range: range),
+                  let matchRange = Range(match.range(at: 1), in: html)
             else { continue }
-            let cleaned = decodeBasicHTMLEntities(String(html[range]))
+            let cleaned = decodeBasicHTMLEntities(String(html[matchRange]))
                 .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if !cleaned.isEmpty { return cleaned }
@@ -865,7 +904,11 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
         var results: [String: (Data, String)] = [:]
         var failedCount = 0
         await withTaskGroup(of: (String, (Data, String)?).self) { group in
-            for urlString in uniqueURLs {
+            var nextIndex = 0
+            let maxConcurrency = 4
+            for _ in 0..<min(maxConcurrency, uniqueURLs.count) {
+                let urlString = uniqueURLs[nextIndex]
+                nextIndex += 1
                 group.addTask {
                     let fetched = await fetchImage(urlString: urlString, referer: referer, session: session)
                     return (urlString, fetched)
@@ -874,6 +917,14 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
             for await (urlString, value) in group {
                 if let value { results[urlString] = value }
                 else { failedCount += 1 }
+                if nextIndex < uniqueURLs.count {
+                    let nextURL = uniqueURLs[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        let fetched = await fetchImage(urlString: nextURL, referer: referer, session: session)
+                        return (nextURL, fetched)
+                    }
+                }
             }
         }
 

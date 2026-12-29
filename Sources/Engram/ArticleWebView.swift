@@ -188,6 +188,10 @@ struct ArticleWebView: NSViewRepresentable {
         return webView
     }
 
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: "scroll")
+    }
+
     func updateNSView(_ webView: WKWebView, context: Context) {
         context.coordinator.onScrollChange = onScrollChange
         if let localFolderRoot {
