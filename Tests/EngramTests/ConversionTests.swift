@@ -156,6 +156,7 @@ final class ConversionTests: XCTestCase {
         """
         XCTAssertEqual(ArticleExtractor.extractTitle(from: html), "OG \"Article\" Title")
         XCTAssertEqual(ArticleExtractor.extractTitle(from: "<title>Only &amp; Title</title>"), "Only & Title")
+        XCTAssertEqual(ArticleExtractor.extractTitle(from: "<title>Push 3 &#x2013; it&#39;s &amp;lt;</title>"), "Push 3 \u{2013} it's &lt;")
     }
 
     func testYouTubeImageSyntaxRewritesToStandaloneEmbedURL() {

@@ -823,13 +823,17 @@ final class ArticleExtractor: NSObject, WKNavigationDelegate {
     }
 
     private nonisolated static func decodeBasicHTMLEntities(_ value: String) -> String {
-        value
-            .replacingOccurrences(of: "&amp;", with: "&")
+        // Numeric references first, e.g. `&#39;` and `&#x2013;`; `&amp;` last so nothing is decoded twice.
+        let numeric = value.replacing(/&#(?:[xX]([0-9A-Fa-f]{1,6})|([0-9]{1,7}));/) { match in
+            let code = match.1.flatMap { UInt32($0, radix: 16) } ?? match.2.flatMap { UInt32($0) }
+            guard let code, code >= 0x20, let scalar = Unicode.Scalar(code) else { return String(match.0) }
+            return String(Character(scalar))
+        }
+        return numeric
             .replacingOccurrences(of: "&quot;", with: "\"")
-            .replacingOccurrences(of: "&#39;", with: "'")
-            .replacingOccurrences(of: "&#x27;", with: "'")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
     }
 
     // MARK: Image Download
