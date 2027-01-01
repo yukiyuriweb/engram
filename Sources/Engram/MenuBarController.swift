@@ -96,14 +96,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func startAutoRefresh() {
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.store.refreshFeeds() }
+            MainActor.assumeIsolated { self?.store.refreshFeeds(clearKeptRead: false) }
         }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.store.refreshFeeds() }
+            MainActor.assumeIsolated { self?.store.refreshFeeds(clearKeptRead: false) }
         }
     }
 
