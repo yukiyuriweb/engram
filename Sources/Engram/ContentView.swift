@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var newTomeName = ""
     @State private var renamingTome: Tome?
     @State private var renameInput = ""
+    @State private var managingURLsTome: Tome?
     @State private var pickingTomeForArticle: SavedArticleBundle?
     @State private var pickingTomeForFeedArticle: FeedArticle?
     @State private var deletingArticle: SavedArticleBundle?
@@ -74,7 +75,18 @@ struct ContentView: View {
                 .help(String(localized: "Import feeds, URLs, or Advent Calendars"))
             }
             ToolbarItem(placement: .automatic) {
-                if let tome = store.selectedTome, tome.sourceCalendarURL != nil {
+                if let tome = store.selectedTome, !tome.isReadLater, !tome.sourceCalendarURLs.isEmpty {
+                    Button {
+                        managingURLsTome = tome
+                    } label: {
+                        Label(String(localized: "Calendar URLs"), systemImage: "link")
+                    }
+                    .help(String(localized: "View, open, or add calendar URLs for this Tome"))
+                }
+            }
+            ToolbarItem(placement: .automatic) {
+                if let tome = store.selectedTome,
+                   tome.sourceCalendarURLs.contains(where: { AdventCalendarParser.isSupported(urlString: $0) }) {
                     Button {
                         store.refreshCalendar(for: tome)
                     } label: {
@@ -144,6 +156,9 @@ struct ContentView: View {
             ) { newTitle in
                 store.renameTome(tome, to: newTitle)
             }
+        }
+        .sheet(item: $managingURLsTome) { tome in
+            TomeCalendarURLsSheet(store: store, tomeID: tome.id)
         }
         .sheet(item: $pickingTomeForArticle) { article in
             TomePickerSheet(store: store, article: article)
@@ -357,7 +372,10 @@ struct ContentView: View {
                     .tag(SidebarSelection.tome(tome.id))
                     .contextMenu {
                         if !tome.isReadLater {
-                            if tome.sourceCalendarURL != nil {
+                            Button(String(localized: "Calendar URLs…")) {
+                                managingURLsTome = tome
+                            }
+                            if tome.sourceCalendarURLs.contains(where: { AdventCalendarParser.isSupported(urlString: $0) }) {
                                 Button(String(localized: "Update Calendar")) {
                                     store.refreshCalendar(for: tome)
                                 }
@@ -1326,6 +1344,199 @@ private struct BatchURLImportSheet: View {
     }
 }
 
+private struct TomeCalendarURLsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject var store: EngramStore
+    let tomeID: String
+    @State private var newURL = ""
+    @State private var errorMessage: String?
+
+    private var tome: Tome? {
+        store.tomes.first { $0.id == tomeID }
+    }
+
+    private var hasSupportedCalendar: Bool {
+        tome?.sourceCalendarURLs.contains(where: { AdventCalendarParser.isSupported(urlString: $0) }) == true
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let tome {
+                    Form {
+                        Section {
+                            HStack(spacing: 10) {
+                                Image(systemName: "book.closed.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Color.accentColor)
+                                    .frame(width: 28, height: 28)
+                                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(tome.title)
+                                        .font(.headline)
+                                        .lineLimit(1)
+                                    Text(
+                                        tome.sourceCalendarURLs.isEmpty
+                                            ? String(localized: "No calendar URLs registered for this Tome yet.")
+                                            : "\(tome.sourceCalendarURLs.count) URL"
+                                    )
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        Section(String(localized: "Registered URLs")) {
+                            if tome.sourceCalendarURLs.isEmpty {
+                                Label(
+                                    String(localized: "No calendar URLs registered for this Tome yet."),
+                                    systemImage: "link.badge.plus"
+                                )
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 6)
+                            } else {
+                                ForEach(tome.sourceCalendarURLs, id: \.self) { urlString in
+                                    calendarURLRow(urlString, in: tome)
+                                }
+                            }
+                        }
+
+                        Section {
+                            HStack(spacing: 8) {
+                                TextField(
+                                    String(localized: "Add URL"),
+                                    text: $newURL,
+                                    prompt: Text("https://qiita.com/advent-calendar/2026/…")
+                                )
+                                .labelsHidden()
+                                .onSubmit { addURL(to: tome) }
+
+                                Button(String(localized: "Add")) {
+                                    addURL(to: tome)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(newURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
+                        } header: {
+                            Text(String(localized: "Add URL"))
+                        } footer: {
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .foregroundStyle(.red)
+                            } else {
+                                Text(String(localized: "Supports Adventar and Qiita Advent Calendar URLs."))
+                            }
+                        }
+                    }
+                    .formStyle(.grouped)
+                }
+            }
+            .navigationTitle(String(localized: "Calendar URLs"))
+            .toolbar {
+                if let tome, hasSupportedCalendar {
+                    ToolbarItem(placement: .automatic) {
+                        Button {
+                            store.refreshCalendar(for: tome)
+                            dismiss()
+                        } label: {
+                            Label(String(localized: "Update Calendar"), systemImage: "calendar.badge.clock")
+                        }
+                        .disabled(store.isWorking || store.importProgress != nil)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Done")) {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .frame(minWidth: 500, idealWidth: 540, minHeight: 340, maxHeight: 540)
+    }
+
+    @ViewBuilder
+    private func calendarURLRow(_ urlString: String, in tome: Tome) -> some View {
+        let parsedURL = URL(string: urlString)
+        let host = parsedURL?.host?.lowercased().replacingOccurrences(of: #"^www\."#, with: "", options: .regularExpression)
+        let isSupported = AdventCalendarParser.isSupported(urlString: urlString)
+
+        HStack(spacing: 12) {
+            Image(systemName: isSupported ? "calendar" : "globe")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(isSupported ? Color.accentColor : Color.secondary)
+                .frame(width: 28, height: 28)
+                .background(
+                    (isSupported ? Color.accentColor : Color.secondary).opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(host ?? urlString)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                    if isSupported {
+                        Text(String(localized: "Auto-update"))
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1.5)
+                            .background(Color.accentColor.opacity(0.12), in: Capsule())
+                    }
+                }
+                Text(urlString)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                    .help(urlString)
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                Button {
+                    if let parsedURL {
+                        NSWorkspace.shared.open(parsedURL)
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.right.square")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "Open in Browser"))
+                .disabled(parsedURL == nil)
+
+                Button(role: .destructive) {
+                    store.removeSourceCalendarURL(urlString, from: tome)
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .foregroundStyle(.secondary)
+                .help(String(localized: "Remove URL"))
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func addURL(to tome: Tome) {
+        let trimmed = newURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if store.addSourceCalendarURL(trimmed, to: tome) {
+            newURL = ""
+            errorMessage = nil
+        } else {
+            errorMessage = String(localized: "Invalid URL.")
+        }
+    }
+}
+
 private struct AdventCalendarImportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var store: EngramStore
@@ -1421,7 +1632,7 @@ private struct AdventCalendarImportSheet: View {
             defer { isLoading = false }
             do {
                 let cal = try await AdventCalendarParser.fetch(url: raw)
-                let matchedTome = store.tomes.first(where: { !$0.isReadLater && $0.sourceCalendarURL == cal.sourceURL })
+                let matchedTome = store.tomes.first(where: { !$0.isReadLater && $0.sourceCalendarURLs.contains(cal.sourceURL) })
                     ?? store.tomes.first(where: { !$0.isReadLater && $0.title == cal.title })
                 let addedSet = Set(matchedTome?.entries.compactMap(\.articleID) ?? [])
                 existingIDs = addedSet

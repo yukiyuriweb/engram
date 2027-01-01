@@ -87,6 +87,14 @@
 "Invalid calendar URL." = "無効なカレンダー URL です。";
 "Couldn’t find calendar entries on that page." = "ページからカレンダーの記事一覧を見つけられませんでした。";
 "Update Calendar" = "カレンダーを更新";
+"Calendar URLs" = "カレンダー URL";
+"Calendar URLs…" = "カレンダー URL…";
+"No calendar URLs registered for this Tome yet." = "この Tome にはまだ URL が登録されていません。";
+"Remove URL" = "URL を削除";
+"View, open, or add calendar URLs for this Tome" = "この Tome のカレンダー URL を確認・開く・追加";
+"Registered URLs" = "登録済み URL";
+"Add URL" = "URL を追加";
+"Auto-update" = "自動更新";
 "Checking calendar for new articles…" = "カレンダーの新着記事を確認中…";
 "No new articles found in “%@”." = "「%@」に新着記事はありませんでした。";
 "Added" = "追加済み";
