@@ -95,6 +95,11 @@
 "Registered URLs" = "登録済み URL";
 "Add URL" = "URL を追加";
 "Auto-update" = "自動更新";
+"1 URL" = "1 件の URL";
+"%lld URLs" = "%lld 件の URL";
+"This URL is already registered." = "この URL はすでに登録されています。";
+"Imported new articles, but %lld calendar(s) failed to refresh." = "新着記事の取り込みを開始しましたが、%lld 件のカレンダーの更新に失敗しました。";
+"Imported new articles, but %lld calendar(s) failed to refresh: %@" = "新着記事の取り込みを開始しましたが、%1$lld 件のカレンダーの更新に失敗しました: %2$@";
 "Checking calendar for new articles…" = "カレンダーの新着記事を確認中…";
 "No new articles found in “%@”." = "「%@」に新着記事はありませんでした。";
 "Added" = "追加済み";

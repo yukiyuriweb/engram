@@ -155,7 +155,8 @@ enum TomeStore {
                     continue
                 }
                 if trimmed.hasPrefix("source_calendars:") {
-                    inSourceCalendarsList = true
+                    let value = trimmed.dropFirst("source_calendars:".count).trimmingCharacters(in: .whitespaces)
+                    inSourceCalendarsList = !(value.hasPrefix("[") && value.hasSuffix("]"))
                     continue
                 }
                 cleanedFM.append(line)

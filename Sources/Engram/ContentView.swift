@@ -1378,7 +1378,9 @@ private struct TomeCalendarURLsSheet: View {
                                     Text(
                                         tome.sourceCalendarURLs.isEmpty
                                             ? String(localized: "No calendar URLs registered for this Tome yet.")
-                                            : "\(tome.sourceCalendarURLs.count) URL"
+                                            : (tome.sourceCalendarURLs.count == 1
+                                                ? String(localized: "1 URL")
+                                                : String(localized: "\(tome.sourceCalendarURLs.count) URLs"))
                                     )
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -1528,7 +1530,15 @@ private struct TomeCalendarURLsSheet: View {
     private func addURL(to tome: Tome) {
         let trimmed = newURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if store.addSourceCalendarURL(trimmed, to: tome) {
+        guard let normalized = URLNormalizer.normalize(trimmed) else {
+            errorMessage = String(localized: "Invalid URL.")
+            return
+        }
+        if tome.sourceCalendarURLs.contains(normalized) {
+            errorMessage = String(localized: "This URL is already registered.")
+            return
+        }
+        if store.addSourceCalendarURL(normalized, to: tome) {
             newURL = ""
             errorMessage = nil
         } else {

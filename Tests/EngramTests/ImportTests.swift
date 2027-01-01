@@ -154,4 +154,32 @@ final class ImportTests: XCTestCase {
         XCTAssertFalse(finalContent.contains("source_calendars:"))
         XCTAssertTrue(finalContent.contains("## Memo\nKeep this line intact."))
     }
+
+    func testWriteSourceCalendarsPreservesBlankLineAfterInlineArray() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("EngramTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let tomesDir = TomeStore.tomesDirectory(root: tempRoot)
+        try FileManager.default.createDirectory(at: tomesDir, withIntermediateDirectories: true)
+        let fileURL = tomesDir.appendingPathComponent("inline-cal.md")
+        let initial = """
+        ---
+        title: "Inline"
+        source_calendars: ["https://qiita.com/advent-calendar/2026/a"]
+
+        created: 2026-12-01
+        ---
+
+        Body line.
+        """
+        try Data(initial.utf8).write(to: fileURL)
+
+        let loaded = try TomeStore.load(fileURL: fileURL)
+        _ = try TomeStore.addSourceCalendar("https://adventar.org/calendars/12345", to: loaded)
+        let updated = try String(contentsOf: fileURL, encoding: .utf8)
+        XCTAssertTrue(updated.contains("title: \"Inline\"\n\ncreated: 2026-12-01"))
+        XCTAssertTrue(updated.contains("source_calendars:\n  - \"https://qiita.com/advent-calendar/2026/a\"\n  - \"https://adventar.org/calendars/12345\""))
+        XCTAssertTrue(updated.contains("Body line."))
+    }
 }

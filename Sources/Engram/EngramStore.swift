@@ -1388,6 +1388,7 @@ final class EngramStore: ObservableObject {
             let existingIDs = Set(tome.entries.compactMap(\.articleID))
             var seenNewIDs = Set<String>()
             var newURLs: [String] = []
+            var failedCount = 0
             var lastError: String?
 
             for calURL in supportedURLs {
@@ -1401,6 +1402,7 @@ final class EngramStore: ObservableObject {
                         }
                     }
                 } catch {
+                    failedCount += 1
                     lastError = error.localizedDescription
                 }
             }
@@ -1410,6 +1412,13 @@ final class EngramStore: ObservableObject {
                 return
             }
             startBatchImport(urls: newURLs, targetTome: tome, invalidCount: 0)
+            if failedCount > 0 {
+                if let lastError {
+                    statusMessage = String(localized: "Imported new articles, but \(failedCount) calendar(s) failed to refresh: \(lastError)")
+                } else {
+                    statusMessage = String(localized: "Imported new articles, but \(failedCount) calendar(s) failed to refresh.")
+                }
+            }
         }
     }
 
