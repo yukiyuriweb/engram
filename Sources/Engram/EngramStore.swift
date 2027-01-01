@@ -1412,12 +1412,8 @@ final class EngramStore: ObservableObject {
                 return
             }
             startBatchImport(urls: newURLs, targetTome: tome, invalidCount: 0)
-            if failedCount > 0 {
-                if let lastError {
-                    statusMessage = String(localized: "Imported new articles, but \(failedCount) calendar(s) failed to refresh: \(lastError)")
-                } else {
-                    statusMessage = String(localized: "Imported new articles, but \(failedCount) calendar(s) failed to refresh.")
-                }
+            if failedCount > 0, let lastError {
+                statusMessage = String(localized: "Imported new articles, but \(failedCount) calendar(s) failed to refresh: \(lastError)")
             }
         }
     }

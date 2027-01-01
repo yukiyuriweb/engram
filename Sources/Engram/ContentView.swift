@@ -86,6 +86,7 @@ struct ContentView: View {
             }
             ToolbarItem(placement: .automatic) {
                 if let tome = store.selectedTome,
+                   !tome.isReadLater,
                    tome.sourceCalendarURLs.contains(where: { AdventCalendarParser.isSupported(urlString: $0) }) {
                     Button {
                         store.refreshCalendar(for: tome)
