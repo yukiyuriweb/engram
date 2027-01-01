@@ -43,6 +43,13 @@ enum AdventCalendarParser {
         return false
     }
 
+    static func isSupported(urlString: String) -> Bool {
+        guard let normalized = URLNormalizer.normalize(urlString),
+              let url = URL(string: normalized)
+        else { return false }
+        return isSupported(url: url)
+    }
+
     static func fetch(url rawURL: String) async throws -> ParsedCalendar {
         guard let normalized = URLNormalizer.normalize(rawURL),
               let url = URL(string: normalized)

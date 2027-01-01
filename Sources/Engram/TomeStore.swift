@@ -11,7 +11,7 @@ struct Tome: Identifiable, Sendable, Equatable {
     var id: String { fileURL.deletingPathExtension().lastPathComponent }
     var title: String
     var created: String?
-    var sourceCalendarURL: String?
+    var sourceCalendarURLs: [String]
     var fileURL: URL
     var entries: [TomeEntry]
 
@@ -69,16 +69,16 @@ enum TomeStore {
 
     static func load(fileURL: URL) throws -> Tome {
         let content = try String(contentsOf: fileURL, encoding: .utf8)
-        let (title, created, sourceCalendarURL) = parseFrontmatter(content, fallbackTitle: fileURL.deletingPathExtension().lastPathComponent)
+        let (title, created, sourceCalendarURLs) = parseFrontmatter(content, fallbackTitle: fileURL.deletingPathExtension().lastPathComponent)
         let entries = parseEntries(in: content)
-        return Tome(title: title, created: created, sourceCalendarURL: sourceCalendarURL, fileURL: fileURL, entries: entries)
+        return Tome(title: title, created: created, sourceCalendarURLs: sourceCalendarURLs, fileURL: fileURL, entries: entries)
     }
 
     @discardableResult
     static func create(
         title: String,
         fileID: String? = nil,
-        sourceCalendarURL: String? = nil,
+        sourceCalendarURLs: [String] = [],
         root: URL = ArticleBundleStore.defaultRoot,
         now: Date = Date()
     ) throws -> Tome {
@@ -94,8 +94,12 @@ enum TomeStore {
             "title: \"\(escapeYAML(cleanTitle.isEmpty ? baseID : cleanTitle))\"",
             "created: \(created)",
         ]
-        if let cal = sourceCalendarURL?.trimmingCharacters(in: .whitespacesAndNewlines), !cal.isEmpty {
-            lines.append("source_calendar: \"\(escapeYAML(cal))\"")
+        let uniqueCalendars = normalizedUniqueURLs(sourceCalendarURLs)
+        if !uniqueCalendars.isEmpty {
+            lines.append("source_calendars:")
+            for cal in uniqueCalendars {
+                lines.append("  - \"\(escapeYAML(cal))\"")
+            }
         }
         lines.append("---")
         let content = lines.joined(separator: "\n") + "\n\n"
@@ -103,29 +107,79 @@ enum TomeStore {
         return try load(fileURL: fileURL)
     }
 
-    /// Updates or inserts `source_calendar:` in the Tome's frontmatter without touching its body.
+    /// Appends a URL to `source_calendars:` in the Tome's frontmatter without touching its body.
     @discardableResult
-    static func setSourceCalendar(_ urlString: String, for tome: Tome) throws -> Tome {
+    static func addSourceCalendar(_ urlString: String, to tome: Tome) throws -> Tome {
         let clean = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !clean.isEmpty else { return tome }
+        let updatedURLs = normalizedUniqueURLs(tome.sourceCalendarURLs + [clean])
+        return try writeSourceCalendars(updatedURLs, in: tome)
+    }
 
+    /// Removes a URL from `source_calendars:` in the Tome's frontmatter without touching its body.
+    @discardableResult
+    static func removeSourceCalendar(_ urlString: String, from tome: Tome) throws -> Tome {
+        let clean = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let updatedURLs = tome.sourceCalendarURLs.filter { $0 != clean }
+        return try writeSourceCalendars(updatedURLs, in: tome)
+    }
+
+    /// Replaces `source_calendar:` / `source_calendars:` in the Tome's frontmatter without touching its body.
+    @discardableResult
+    static func writeSourceCalendars(_ urls: [String], in tome: Tome) throws -> Tome {
+        let unique = normalizedUniqueURLs(urls)
         let current = try String(contentsOf: tome.fileURL, encoding: .utf8)
         var lines = current.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
-        let calLine = "source_calendar: \"\(escapeYAML(clean))\""
+
+        var newCalLines: [String] = []
+        if !unique.isEmpty {
+            newCalLines.append("source_calendars:")
+            for cal in unique {
+                newCalLines.append("  - \"\(escapeYAML(cal))\"")
+            }
+        }
 
         if lines.first == "---", let closing = lines.dropFirst().firstIndex(of: "---") {
-            if let idx = lines[1..<closing].firstIndex(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("source_calendar:") }) {
-                lines[idx] = calLine
-            } else {
-                lines.insert(calLine, at: closing)
+            var cleanedFM: [String] = []
+            var inSourceCalendarsList = false
+            for idx in 1..<closing {
+                let line = lines[idx]
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if inSourceCalendarsList {
+                    if trimmed.isEmpty || trimmed.hasPrefix("-") {
+                        continue
+                    }
+                    inSourceCalendarsList = false
+                }
+                if trimmed.hasPrefix("source_calendar:") {
+                    continue
+                }
+                if trimmed.hasPrefix("source_calendars:") {
+                    let value = trimmed.dropFirst("source_calendars:".count).trimmingCharacters(in: .whitespaces)
+                    inSourceCalendarsList = !(value.hasPrefix("[") && value.hasSuffix("]"))
+                    continue
+                }
+                cleanedFM.append(line)
             }
-        } else {
-            lines.insert(contentsOf: ["---", calLine, "---", ""], at: 0)
+            lines.replaceSubrange(1..<closing, with: cleanedFM + newCalLines)
+        } else if !newCalLines.isEmpty {
+            lines.insert(contentsOf: ["---"] + newCalLines + ["---", ""], at: 0)
         }
 
         let updated = lines.joined(separator: "\n")
         try Data(updated.utf8).write(to: tome.fileURL, options: .atomic)
         return try load(fileURL: tome.fileURL)
+    }
+
+    private static func normalizedUniqueURLs(_ urls: [String]) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        for raw in urls {
+            let clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
+            result.append(clean)
+        }
+        return result
     }
 
     /// Adds a single Markdown link line without touching any existing lines: right after the line of
@@ -242,30 +296,61 @@ enum TomeStore {
 
     // MARK: Parsing
 
-    static func parseFrontmatter(_ content: String, fallbackTitle: String) -> (title: String, created: String?, sourceCalendarURL: String?) {
+    static func parseFrontmatter(_ content: String, fallbackTitle: String) -> (title: String, created: String?, sourceCalendarURLs: [String]) {
         var title = fallbackTitle
         var created: String?
-        var sourceCalendarURL: String?
+        var sourceCalendarURLs: [String] = []
         guard content.hasPrefix("---\n"),
               let endRange = content.range(of: "\n---\n", range: content.index(content.startIndex, offsetBy: 4)..<content.endIndex)
-        else { return (title, created, sourceCalendarURL) }
+        else { return (title, created, sourceCalendarURLs) }
 
         let fm = content[content.index(content.startIndex, offsetBy: 4)..<endRange.lowerBound]
+        var inSourceCalendarsList = false
         for rawLine in fm.split(whereSeparator: \.isNewline) {
             let line = String(rawLine)
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if inSourceCalendarsList {
+                if trimmed.hasPrefix("-") {
+                    let item = unquoteYAML(String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces))
+                    if !item.isEmpty { sourceCalendarURLs.append(item) }
+                    continue
+                }
+                if trimmed.isEmpty { continue }
+                inSourceCalendarsList = false
+            }
             guard let colon = line.firstIndex(of: ":") else { continue }
             let key = line[..<colon].trimmingCharacters(in: .whitespaces)
-            var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2 && value.hasPrefix("\"") && value.hasSuffix("\"") {
-                value = String(value.dropFirst().dropLast())
+            let value = unquoteYAML(line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces))
+            if key == "title", !value.isEmpty { title = value }
+            if key == "created", !value.isEmpty { created = value }
+            if key == "source_calendar", !value.isEmpty { sourceCalendarURLs.append(value) }
+            if key == "source_calendars" {
+                inSourceCalendarsList = true
+                if value.hasPrefix("["), value.hasSuffix("]") {
+                    let inner = value.dropFirst().dropLast()
+                    for part in inner.split(separator: ",") {
+                        let item = unquoteYAML(part.trimmingCharacters(in: .whitespaces))
+                        if !item.isEmpty { sourceCalendarURLs.append(item) }
+                    }
+                    inSourceCalendarsList = false
+                }
+            }
+        }
+        return (title, created, normalizedUniqueURLs(sourceCalendarURLs))
+    }
+
+    private static func unquoteYAML(_ raw: String) -> String {
+        var value = raw
+        if value.count >= 2 && ((value.hasPrefix("\"") && value.hasSuffix("\"")) || (value.hasPrefix("'") && value.hasSuffix("'"))) {
+            let quote = value.first
+            value = String(value.dropFirst().dropLast())
+            if quote == "\"" {
+                value = value
                     .replacingOccurrences(of: "\\\"", with: "\"")
                     .replacingOccurrences(of: "\\\\", with: "\\")
             }
-            if key == "title", !value.isEmpty { title = value }
-            if key == "created", !value.isEmpty { created = value }
-            if key == "source_calendar", !value.isEmpty { sourceCalendarURL = value }
         }
-        return (title, created, sourceCalendarURL)
+        return value
     }
 
     static func parseEntries(in content: String) -> [TomeEntry] {

@@ -1336,17 +1336,17 @@ final class EngramStore: ObservableObject {
     }
 
     func startCalendarImport(calendar: ParsedCalendar, selectedEntries: [CalendarEntry]) {
-        // Prefer matching by saved `source_calendar` URL, then fall back to exact title.
+        // Prefer matching by saved `source_calendars` / `source_calendar` URL, then fall back to exact title.
         let target: Tome?
-        if let existing = tomes.first(where: { !$0.isReadLater && $0.sourceCalendarURL == calendar.sourceURL })
+        if let existing = tomes.first(where: { !$0.isReadLater && $0.sourceCalendarURLs.contains(calendar.sourceURL) })
             ?? tomes.first(where: { !$0.isReadLater && $0.title == calendar.title }) {
-            if let updated = try? TomeStore.setSourceCalendar(calendar.sourceURL, for: existing) {
+            if let updated = try? TomeStore.addSourceCalendar(calendar.sourceURL, to: existing) {
                 replaceTome(updated)
                 target = updated
             } else {
                 target = existing
             }
-        } else if let created = try? TomeStore.create(title: calendar.title, sourceCalendarURL: calendar.sourceURL, root: rootURL) {
+        } else if let created = try? TomeStore.create(title: calendar.title, sourceCalendarURLs: [calendar.sourceURL], root: rootURL) {
             tomes.append(created)
             sortTomes()
             readingState.markTomeUsed(created.id)
@@ -1361,26 +1361,59 @@ final class EngramStore: ObservableObject {
         startBatchImport(urls: urls, targetTome: target, invalidCount: 0)
     }
 
+    @discardableResult
+    func addSourceCalendarURL(_ rawURL: String, to tome: Tome) -> Bool {
+        guard !tome.isReadLater,
+              let normalized = URLNormalizer.normalize(rawURL)
+        else { return false }
+        guard let updated = try? TomeStore.addSourceCalendar(normalized, to: tome) else { return false }
+        replaceTome(updated)
+        return true
+    }
+
+    func removeSourceCalendarURL(_ urlString: String, from tome: Tome) {
+        guard !tome.isReadLater else { return }
+        if let updated = try? TomeStore.removeSourceCalendar(urlString, from: tome) {
+            replaceTome(updated)
+        }
+    }
+
     func refreshCalendar(for tome: Tome) {
-        guard let calURL = tome.sourceCalendarURL else { return }
+        let supportedURLs = tome.sourceCalendarURLs.filter { AdventCalendarParser.isSupported(urlString: $0) }
+        guard !supportedURLs.isEmpty else { return }
         isWorking = true
         statusMessage = String(localized: "Checking calendar for new articles…")
         Task {
             defer { isWorking = false }
-            do {
-                let cal = try await AdventCalendarParser.fetch(url: calURL)
-                let existingIDs = Set(tome.entries.compactMap(\.articleID))
-                let newEntries = cal.entries.filter { entry in
-                    guard let norm = URLNormalizer.normalize(entry.url) else { return false }
-                    return !existingIDs.contains(URLNormalizer.deterministicID(for: norm))
+            let existingIDs = Set(tome.entries.compactMap(\.articleID))
+            var seenNewIDs = Set<String>()
+            var newURLs: [String] = []
+            var failedCount = 0
+            var lastError: String?
+
+            for calURL in supportedURLs {
+                do {
+                    let cal = try await AdventCalendarParser.fetch(url: calURL)
+                    for entry in cal.entries {
+                        guard let norm = URLNormalizer.normalize(entry.url) else { continue }
+                        let id = URLNormalizer.deterministicID(for: norm)
+                        if !existingIDs.contains(id) && seenNewIDs.insert(id).inserted {
+                            newURLs.append(entry.url)
+                        }
+                    }
+                } catch {
+                    failedCount += 1
+                    lastError = error.localizedDescription
                 }
-                if newEntries.isEmpty {
-                    statusMessage = String(localized: "No new articles found in “\(tome.title)”.")
-                    return
-                }
-                startBatchImport(urls: newEntries.map(\.url), targetTome: tome, invalidCount: 0)
-            } catch {
-                statusMessage = error.localizedDescription
+            }
+
+            if newURLs.isEmpty {
+                statusMessage = lastError ?? String(localized: "No new articles found in “\(tome.title)”.")
+                return
+            }
+            startBatchImport(urls: newURLs, targetTome: tome, invalidCount: 0)
+            if failedCount > 0, let lastError {
+                statusMessage = String(localized: "Imported new articles, but \(failedCount) calendar(s) failed to refresh: \(lastError)")
             }
         }
     }
