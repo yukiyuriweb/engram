@@ -1117,6 +1117,7 @@ final class EngramStore: ObservableObject {
         readingState.updateFeeds(feeds, articles: feedArticles)
     }
 
+    /// Pass `clearKeptRead: false` for background refreshes so both `keptReadFeedKeys` and `manuallyUnreadFeedKeys` are preserved.
     func refreshFeeds(clearKeptRead: Bool = true) {
         guard !isRefreshingFeeds, !feeds.isEmpty else { return }
         if clearKeptRead {
